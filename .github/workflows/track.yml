@@ -1,0 +1,47 @@
+name: S26 Ultra 256GB Deal Tracker
+
+on:
+  schedule:
+    - cron: '15,45 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Send a live test push/email using current lowest price'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: s26-ultra-tracker
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run tracker
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TEST_ALERT: ${{ inputs.test_alert || 'false' }}
+        run: python3 tracker.py
+
+      - name: Persist dedup state (only if changed)
+        run: |
+          if ! git diff --quiet state.json 2>/dev/null; then
+            git config user.name "mehulparmariitr"
+            git config user.email "mehulparmariitr@gmail.com"
+            git add state.json
+            git commit -m "chore: update tracker state"
+            git push
+          fi
