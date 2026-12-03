@@ -12,24 +12,16 @@ import os
 import re
 import smtplib
 import ssl
+import subprocess
 import time
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 
-FK_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "en-IN,en;q=0.9",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-}
-
-JSON_HEADERS = {
-    "User-Agent": FK_HEADERS["User-Agent"],
-    "Accept": "application/json",
-}
+UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 ITEMS = [
     {"site": "Flipkart", "pos": 2, "color": "Black", "pid": "MOBHKGAPRHSYRRH4", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPRHSYRRH4"},
@@ -51,7 +43,7 @@ ITEMS = [
 
 STATE_FILE = "state.json"
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
-BUY_ZONE_REPEAT_SEC = 55 * 60  # Repeat duplicate <=1.2L deal every ~1 hour (55m absorbs cron jitter)
+BUY_ZONE_REPEAT_SEC = 55 * 60
 
 
 def fmt_inr(n: int) -> str:
@@ -69,17 +61,34 @@ def fmt_inr(n: int) -> str:
     return ",".join(reversed(parts)) + "," + last3
 
 
-def http_get(url: str, headers: dict, timeout: int = 12) -> str:
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="ignore")
-
-
-def http_json(url: str, timeout: int = 12) -> dict:
+def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8", timeout: int = 12):
+    cmd = [
+        "curl", "-sSL", "--compressed", "--max-time", str(timeout),
+        "-A", UA,
+        "-H", f"Accept: {accept}",
+        "-H", "Accept-Language: en-IN,en;q=0.9",
+        "-w", "\n__HTTP_CODE__%{http_code}",
+        url,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        return 0, "", f"curl_rc={res.returncode}"
+    body, _, code_s = res.stdout.rpartition("\n__HTTP_CODE__")
     try:
-        return json.loads(http_get(url, JSON_HEADERS, timeout=timeout))
+        code = int(code_s.strip())
     except Exception:
-        return {}
+        code = 0
+    return code, body, ""
+
+
+def http_json(url: str, timeout: int = 12):
+    code, body, err = curl_get(url, accept="application/json,*/*;q=0.8", timeout=timeout)
+    if code == 200 and body:
+        try:
+            return json.loads(body), code, ""
+        except Exception as e:
+            return {}, code, f"json_err={e}"
+    return {}, code, err or f"http={code}"
 
 
 def parse_iso(s: str):
@@ -127,64 +136,62 @@ def calc_disc(offer: dict, price: float) -> float:
 
 
 def fetch_flipkart_live(url: str) -> dict:
-    try:
-        html = http_get(url, FK_HEADERS, timeout=12)
-        prices = [
-            int(m.replace(",", ""))
-            for m in re.findall(r'"text":"₹([0-9,]+)"', html)
-        ]
-        prices = [n for n in prices if 80000 <= n <= 200000]
+    code, html, err = curl_get(url, timeout=14)
+    if code != 200 or not html:
+        return {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False, "diag": f"fk_http={code} {err}"}
+    prices = [int(m.replace(",", "")) for m in re.findall(r'"text":"₹([0-9,]+)"', html)]
+    prices = [n for n in prices if 80000 <= n <= 200000]
 
-        ld_price = 0
-        ld_in_stock = None
-        ld_m = re.search(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I)
-        if ld_m:
-            try:
-                ld = json.loads(ld_m.group(1))
-                prod = next((x for x in ld if isinstance(x, dict) and x.get("@type") == "Product"), None) if isinstance(ld, list) else ld
-                if isinstance(prod, dict):
-                    offers = prod.get("offers") or {}
-                    p = int(float(offers.get("price") or 0))
-                    if 80000 <= p <= 200000:
-                        ld_price = p
-                    avail = str(offers.get("availability") or "")
-                    if "InStock" in avail:
-                        ld_in_stock = True
-                    elif "OutOfStock" in avail:
-                        ld_in_stock = False
-            except Exception:
-                pass
+    ld_price = 0
+    ld_in_stock = None
+    ld_m = re.search(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I)
+    if ld_m:
+        try:
+            ld = json.loads(ld_m.group(1))
+            prod = next((x for x in ld if isinstance(x, dict) and x.get("@type") == "Product"), None) if isinstance(ld, list) else ld
+            if isinstance(prod, dict):
+                offers = prod.get("offers") or {}
+                p = int(float(offers.get("price") or 0))
+                if 80000 <= p <= 200000:
+                    ld_price = p
+                avail = str(offers.get("availability") or "")
+                if "InStock" in avail:
+                    ld_in_stock = True
+                elif "OutOfStock" in avail:
+                    ld_in_stock = False
+        except Exception:
+            pass
 
-        cands = [p for p in [prices[0] if prices else 0, ld_price] if 80000 <= p <= 200000]
-        live_listed = min(cands) if cands else 0
-        seller_m = re.search(r'"text":"Seller:\s*([^"]+)"', html)
-        seller = seller_m.group(1) if seller_m else ""
+    cands = [p for p in [prices[0] if prices else 0, ld_price] if 80000 <= p <= 200000]
+    live_listed = min(cands) if cands else 0
+    seller_m = re.search(r'"text":"Seller:\s*([^"]+)"', html)
+    seller = seller_m.group(1) if seller_m else ""
 
-        bank_raw = []
-        for pat in [
-            r'"text":"with Bank offer(?:\s*\+\s*more)?"[\s\S]{0,400}?"text":"₹([0-9,]+)"',
-            r'"text":"Buy at ₹([0-9,]+)"',
-            r'"text":"Lowest price for you"[\s\S]{0,300}?"text":"₹([0-9,]+)"',
-        ]:
-            bm = re.search(pat, html)
-            if bm:
-                val = int(bm.group(1).replace(",", ""))
-                if 80000 <= val < live_listed and (live_listed - val) <= 30000:
-                    bank_raw.append(val)
-        fk_bank_price = min(bank_raw) if bank_raw else 0
+    bank_raw = []
+    for pat in [
+        r'"text":"with Bank offer(?:\s*\+\s*more)?"[\s\S]{0,400}?"text":"₹([0-9,]+)"',
+        r'"text":"Buy at ₹([0-9,]+)"',
+        r'"text":"Lowest price for you"[\s\S]{0,300}?"text":"₹([0-9,]+)"',
+    ]:
+        bm = re.search(pat, html)
+        if bm:
+            val = int(bm.group(1).replace(",", ""))
+            if 80000 <= val < live_listed and (live_listed - val) <= 30000:
+                bank_raw.append(val)
+    fk_bank_price = min(bank_raw) if bank_raw else 0
 
-        has_buy = bool(re.search(r'"text":"Buy now"|"text":"Buy with EMI"|"text":"Add to cart"', html, re.I))
-        has_notify = bool(re.search(r'"text":"Notify Me"|"text":"Currently out of stock"|"text":"Sold Out"', html, re.I))
-        in_stock = False if has_notify else (True if has_buy else bool(ld_in_stock))
-        return {
-            "ok": live_listed >= 80000,
-            "liveListed": live_listed,
-            "seller": seller,
-            "fkBankPrice": fk_bank_price,
-            "inStock": in_stock,
-        }
-    except Exception:
-        return {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False}
+    has_buy = bool(re.search(r'"text":"Buy now"|"text":"Buy with EMI"|"text":"Add to cart"', html, re.I))
+    has_notify = bool(re.search(r'"text":"Notify Me"|"text":"Currently out of stock"|"text":"Sold Out"', html, re.I))
+    in_stock = False if has_notify else (True if has_buy else bool(ld_in_stock))
+    diag = f"fk_http={code} len={len(html)} prices={len(prices)} ld={ld_price}" if live_listed < 80000 else "ok"
+    return {
+        "ok": live_listed >= 80000,
+        "liveListed": live_listed,
+        "seller": seller,
+        "fkBankPrice": fk_bank_price,
+        "inStock": in_stock,
+        "diag": diag,
+    }
 
 
 def check_item(it: dict, now_dt: datetime.datetime):
@@ -195,29 +202,38 @@ def check_item(it: dict, now_dt: datetime.datetime):
     seller = ""
     fk_live = None
     fk_direct_ok = False
+    diag = ""
 
     off_url = f"https://search-new.bitbns.com/buyhatke/offers/getPidOffers?pos={pos}&pid={pid_enc}"
     pd_url = f"https://buyhatke.com/api/productData?pos={pos}&pid={pid_enc}"
 
     if pos == 2:
         fk_live = fetch_flipkart_live(it["url"])
-        off_res = http_json(off_url)
+        off_res, _, _ = http_json(off_url)
         if fk_live["ok"]:
             fk_direct_ok = True
             listed = fk_live["liveListed"]
             seller = fk_live["seller"]
             in_stock = fk_live["inStock"]
         else:
-            pd = (http_json(pd_url).get("data") or {})
+            diag = fk_live.get("diag", "")
+            pd_res, pd_code, pd_err = http_json(pd_url)
+            pd = pd_res.get("data") or {}
             listed = float(pd.get("cur_price") or 0)
             in_stock = (pd.get("inStock") != 0) and (pd.get("oos") != 1)
+            if not listed:
+                diag += f" | bh_pd={pd_code} {pd_err}"
     else:
-        pd = (http_json(pd_url).get("data") or {})
-        off_res = http_json(off_url)
+        pd_res, pd_code, pd_err = http_json(pd_url)
+        off_res, _, _ = http_json(off_url)
+        pd = pd_res.get("data") or {}
         listed = float(pd.get("cur_price") or 0)
         in_stock = (pd.get("inStock") != 0) and (pd.get("oos") != 1)
+        if not listed:
+            diag = f"bh_pd={pd_code} {pd_err}"
 
     if not listed or listed < 80000 or (listed % 1 != 0):
+        print(f"  [MISS] {it['site']} {it['color']}: {diag}")
         return None
     listed = int(listed)
 
@@ -341,7 +357,7 @@ def main() -> None:
     test_alert = os.environ.get("TEST_ALERT", "").lower() == "true"
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         raw = list(ex.map(lambda it: check_item(it, now_dt), ITEMS))
 
     parsed = [r for r in raw if r]
@@ -359,13 +375,13 @@ def main() -> None:
     seen = dict(state.get("seen") or {})
     buy_last = dict(state.get("buyZoneLastSent") or {})
 
-    is_blind = fk_direct_count < 3
+    is_blind = len(parsed) < 3
     blind_runs = (int(state.get("blindRuns") or 0) + 1) if is_blind else 0
     health_alerted = bool(state.get("healthAlerted")) if is_blind else False
 
-    if blind_runs >= 2 and not health_alerted:
+    if blind_runs >= 2 and not health_alerted and not test_alert:
         w_title = "S26 Ultra Cloud Tracker Health Warning"
-        w_body = f"Flipkart direct parsed only {fk_direct_count}/5 (total {len(parsed)}/15) at {ist_str}."
+        w_body = f"Parsed only {len(parsed)}/15 SKUs (Flipkart direct: {fk_direct_count}/5) at {ist_str}."
         n_ok = send_ntfy(w_title, w_body, priority="default")
         g_ok = send_gmail(w_title, w_body)
         health_alerted = bool(n_ok or g_ok)
@@ -378,7 +394,6 @@ def main() -> None:
             continue
         sig = f"{r['key']}|{r['listed']}|{r['eff']}"
         if is_buy_now:
-            # New <=1.2L deal alerts immediately on the 15-min check; duplicate repeats every ~1 hour
             last_ts = int(buy_last.get(sig) or 0)
             if (now_ts - last_ts) >= BUY_ZONE_REPEAT_SEC:
                 hits.append({**r, "sig": sig, "isBuyNow": True, "needPush": True, "needEmail": has_gmail})
@@ -389,8 +404,15 @@ def main() -> None:
             if need_p or need_e:
                 hits.append({**r, "sig": sig, "isBuyNow": False, "needPush": need_p, "needEmail": need_e})
 
-    if test_alert and lowest:
-        hits = [{**lowest, "sig": "TEST", "isBuyNow": True, "needPush": True, "needEmail": has_gmail}]
+    if test_alert:
+        if lowest:
+            hits = [{**lowest, "sig": "TEST", "isBuyNow": True, "needPush": True, "needEmail": has_gmail}]
+        else:
+            send_ntfy(
+                "[TEST] S26 Ultra Tracker Ping",
+                f"Test push OK at {ist_str} (parsed={len(parsed)}/15, fk_direct={fk_direct_count}/5).",
+                priority="high",
+            )
 
     if hits:
         hits.sort(key=lambda h: h["eff"])
@@ -424,7 +446,6 @@ def main() -> None:
                         "emailOk": bool(prev.get("emailOk") or email_ok),
                     }
 
-    # Prune stale buyZoneLastSent entries older than 7 days
     buy_last = {k: v for k, v in buy_last.items() if (now_ts - int(v or 0)) < 7 * 86400}
 
     new_state = {
@@ -433,7 +454,7 @@ def main() -> None:
         "blindRuns": blind_runs,
         "healthAlerted": health_alerted,
     }
-    if json.dumps(new_state, sort_keys=True) != old_state_json:
+    if not test_alert and json.dumps(new_state, sort_keys=True) != old_state_json:
         save_state(new_state)
         print("State updated")
     else:
