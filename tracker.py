@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """24/7 Samsung Galaxy S26 Ultra 5G (12GB/256GB) deal tracker (India).
-Runs on GitHub Actions; sends iPhone push (ntfy.sh) + optional personal Gmail SMTP.
+Runs every 15 min on GitHub Actions; sends iPhone push (ntfy.sh) + optional personal Gmail SMTP.
+Alert rules:
+  - Buy zone (eff <= 1,20,000): immediate alert on new deal; repeats every ~1 hour if same deal persists.
+  - Watch zone (eff <= 1,23,000 or listed <= 1,30,000 & eff <= 1,25,000): alerts once per unique price.
 """
 import concurrent.futures
 import datetime
@@ -9,6 +12,7 @@ import os
 import re
 import smtplib
 import ssl
+import time
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
@@ -47,6 +51,7 @@ ITEMS = [
 
 STATE_FILE = "state.json"
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+BUY_ZONE_REPEAT_SEC = 55 * 60  # Repeat duplicate <=1.2L deal every ~1 hour (55m absorbs cron jitter)
 
 
 def fmt_inr(n: int) -> str:
@@ -235,7 +240,6 @@ def check_item(it: dict, now_dt: datetime.datetime):
         if prime5 > best_bank:
             best_bank, best_bank_title = float(prime5), "Amazon Pay ICICI 5% Prime"
 
-    # Trust live Flipkart Buy-Box bank price exclusively when live HTML succeeded
     if pos == 2 and fk_live and fk_live["ok"] and 80000 <= fk_live["fkBankPrice"] < listed:
         live_fk_disc = listed - fk_live["fkBankPrice"]
         if live_fk_disc <= 30000:
@@ -321,7 +325,7 @@ def load_state() -> dict:
                 return json.load(f)
         except Exception:
             pass
-    return {"seen": {}, "blindRuns": 0, "healthAlerted": False}
+    return {"seen": {}, "buyZoneLastSent": {}, "blindRuns": 0, "healthAlerted": False}
 
 
 def save_state(st: dict) -> None:
@@ -331,9 +335,11 @@ def save_state(st: dict) -> None:
 
 
 def main() -> None:
+    now_ts = int(time.time())
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     ist_str = now_dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
     test_alert = os.environ.get("TEST_ALERT", "").lower() == "true"
+    has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         raw = list(ex.map(lambda it: check_item(it, now_dt), ITEMS))
@@ -351,14 +357,15 @@ def main() -> None:
     state = load_state()
     old_state_json = json.dumps(state, sort_keys=True)
     seen = dict(state.get("seen") or {})
+    buy_last = dict(state.get("buyZoneLastSent") or {})
 
-    is_blind = len(parsed) < 5
+    is_blind = fk_direct_count < 3
     blind_runs = (int(state.get("blindRuns") or 0) + 1) if is_blind else 0
     health_alerted = bool(state.get("healthAlerted")) if is_blind else False
 
     if blind_runs >= 2 and not health_alerted:
         w_title = "S26 Ultra Cloud Tracker Health Warning"
-        w_body = f"Parsed only {len(parsed)}/15 SKUs (Flipkart direct: {fk_direct_count}/5) at {ist_str}."
+        w_body = f"Flipkart direct parsed only {fk_direct_count}/5 (total {len(parsed)}/15) at {ist_str}."
         n_ok = send_ntfy(w_title, w_body, priority="default")
         g_ok = send_gmail(w_title, w_body)
         health_alerted = bool(n_ok or g_ok)
@@ -371,16 +378,19 @@ def main() -> None:
             continue
         sig = f"{r['key']}|{r['listed']}|{r['eff']}"
         if is_buy_now:
-            hits.append({**r, "sig": sig, "isBuyNow": True, "needPush": True, "needEmail": True})
+            # New <=1.2L deal alerts immediately on the 15-min check; duplicate repeats every ~1 hour
+            last_ts = int(buy_last.get(sig) or 0)
+            if (now_ts - last_ts) >= BUY_ZONE_REPEAT_SEC:
+                hits.append({**r, "sig": sig, "isBuyNow": True, "needPush": True, "needEmail": has_gmail})
         else:
             prev = seen.get(sig) or {}
             need_p = not prev.get("pushOk")
-            need_e = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip()) and not prev.get("emailOk")
+            need_e = has_gmail and not prev.get("emailOk")
             if need_p or need_e:
                 hits.append({**r, "sig": sig, "isBuyNow": False, "needPush": need_p, "needEmail": need_e})
 
     if test_alert and lowest:
-        hits = [{**lowest, "sig": "TEST", "isBuyNow": True, "needPush": True, "needEmail": True}]
+        hits = [{**lowest, "sig": "TEST", "isBuyNow": True, "needPush": True, "needEmail": has_gmail}]
 
     if hits:
         hits.sort(key=lambda h: h["eff"])
@@ -404,16 +414,22 @@ def main() -> None:
         if not test_alert:
             for h in hits:
                 if h["isBuyNow"]:
-                    continue
-                prev = seen.get(h["sig"]) or {}
-                seen[h["sig"]] = {
-                    "at": ist_str,
-                    "pushOk": bool(prev.get("pushOk") or push_ok),
-                    "emailOk": bool(prev.get("emailOk") or email_ok),
-                }
+                    if push_ok or email_ok:
+                        buy_last[h["sig"]] = now_ts
+                else:
+                    prev = seen.get(h["sig"]) or {}
+                    seen[h["sig"]] = {
+                        "at": ist_str,
+                        "pushOk": bool(prev.get("pushOk") or push_ok),
+                        "emailOk": bool(prev.get("emailOk") or email_ok),
+                    }
+
+    # Prune stale buyZoneLastSent entries older than 7 days
+    buy_last = {k: v for k, v in buy_last.items() if (now_ts - int(v or 0)) < 7 * 86400}
 
     new_state = {
         "seen": seen,
+        "buyZoneLastSent": buy_last,
         "blindRuns": blind_runs,
         "healthAlerted": health_alerted,
     }
