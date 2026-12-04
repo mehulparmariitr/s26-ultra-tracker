@@ -1,6 +1,11 @@
 {
-  "blindRuns": 1,
-  "buyZoneLastSent": {},
+  "blindRuns": 0,
+  "buyZoneLastSent": {
+    "2:MOBHKGAPAUFFEHR5|131999|118999": 1796408446,
+    "2:MOBHKGAPRHSYRRH4|131999|118999": 1796408446,
+    "2:MOBHKGAPUGH5KGWK|131999|118999": 1796408446,
+    "2:MOBHKGAPUXRHVXHZ|131999|118999": 1796408446
+  },
   "healthAlerted": false,
   "seen": {}
 }
