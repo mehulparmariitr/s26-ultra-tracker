@@ -135,6 +135,18 @@ def calc_disc(offer: dict, price: float) -> float:
 
 
 def fetch_flipkart_live(url: str) -> dict:
+    last = {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False, "diag": "unrun"}
+    for attempt in range(2):
+        if attempt > 0:
+            time.sleep(2.5)
+        res = _fetch_flipkart_once(url)
+        last = res
+        if res["ok"]:
+            return res
+    return last
+
+
+def _fetch_flipkart_once(url: str) -> dict:
     code, html, err = curl_get(url, timeout=14)
     if code != 200 or not html:
         return {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False, "diag": f"fk_http={code} {err}"}
@@ -356,7 +368,7 @@ def main() -> None:
     test_alert = os.environ.get("TEST_ALERT", "").lower() == "true"
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         raw = list(ex.map(lambda it: check_item(it, now_dt), ITEMS))
 
     parsed = [r for r in raw if r]
