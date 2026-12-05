@@ -2,8 +2,7 @@
 """24/7 Samsung Galaxy S26 Ultra 5G (12GB/256GB) deal tracker (India).
 Runs every 15 min on GitHub Actions; sends iPhone push (ntfy.sh) + optional personal Gmail SMTP.
 Alert rules:
-  - Buy zone (eff <= 1,20,000): immediate alert on new deal; repeats every ~1 hour if same deal persists.
-  - Watch zone (eff <= 1,23,000 or listed <= 1,30,000 & eff <= 1,25,000): alerts once per unique price.
+  - Alert threshold: strictly effective < Rs. 1,10,000 (immediate alert; repeats every ~1 hour if same deal persists).
 """
 import concurrent.futures
 import datetime
@@ -388,9 +387,8 @@ def main() -> None:
 
     hits = []
     for r in in_stock_rows:
-        is_buy_now = r["eff"] <= 120000
-        is_watch = r["eff"] <= 123000 or (r["listed"] <= 130000 and r["eff"] <= 125000)
-        if not is_watch:
+        is_buy_now = r["eff"] < 110000
+        if not is_buy_now:
             continue
         sig = f"{r['key']}|{r['listed']}|{r['eff']}"
         if is_buy_now:
@@ -428,7 +426,7 @@ def main() -> None:
                 f"(Listed Rs. {fmt_inr(h['listed'])}{o_tag}) | {h['url']}"
             )
         body = f"{prefix}S26 Ultra 256GB Deal ({ist_str})\n\n" + "\n".join(lines)
-        prio = "urgent" if best["eff"] <= 120000 else "high"
+        prio = "urgent" if best["eff"] < 110000 else "high"
 
         push_ok = send_ntfy(title, body, click_url=best["url"], priority=prio) if any(h["needPush"] for h in hits) else True
         email_ok = send_gmail(title, body) if any(h["needEmail"] for h in hits) else True
