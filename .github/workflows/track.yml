@@ -2,7 +2,7 @@ name: S26 Ultra 256GB Deal Tracker
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       test_alert:
