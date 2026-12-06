@@ -390,12 +390,9 @@ def main() -> None:
     blind_runs = (int(state.get("blindRuns") or 0) + 1) if is_blind else 0
     health_alerted = bool(state.get("healthAlerted")) if is_blind else False
 
-    if blind_runs >= 2 and not health_alerted and not test_alert:
-        w_title = "S26 Ultra Cloud Tracker Health Warning"
-        w_body = f"Parsed only {len(parsed)}/15 SKUs (Flipkart direct: {fk_direct_count}/5) at {ist_str}."
-        n_ok = send_ntfy(w_title, w_body, priority="default")
-        g_ok = send_gmail(w_title, w_body)
-        health_alerted = bool(n_ok or g_ok)
+    # Health warning notifications disabled per user preference (only <1.1L deal alerts send push/email).
+    if blind_runs >= 2 and not test_alert:
+        print(f"Health note (silent): parsed={len(parsed)}/15 fk_direct={fk_direct_count}/5 blind_runs={blind_runs}")
 
     hits = []
     for r in in_stock_rows:
