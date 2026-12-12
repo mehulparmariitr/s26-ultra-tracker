@@ -15,6 +15,7 @@ import re
 import smtplib
 import ssl
 import subprocess
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -117,15 +118,54 @@ def matches_model_256(model: str, title: str) -> bool:
     return False
 
 
-def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8", timeout: int = 14):
+def build_curl_cmd(
+    url: str,
+    accept: str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    timeout: int = 14,
+    cookie_jar: str = "",
+    write_cookies: bool = False,
+    browser_nav: bool = False,
+    referer: str = "",
+) -> list:
     cmd = [
         "curl", "-sSL", "--compressed", "--max-time", str(timeout),
         "-A", UA,
         "-H", f"Accept: {accept}",
         "-H", "Accept-Language: en-IN,en;q=0.9",
-        "-w", "\n__HTTP_CODE__%{http_code}",
-        url,
     ]
+    if browser_nav:
+        cmd.extend([
+            "-H", "Sec-Fetch-Dest: document",
+            "-H", "Sec-Fetch-Mode: navigate",
+            "-H", f"Sec-Fetch-Site: {'same-origin' if referer else 'none'}",
+            "-H", "Upgrade-Insecure-Requests: 1",
+        ])
+    if referer:
+        cmd.extend(["-H", f"Referer: {referer}"])
+    if cookie_jar:
+        cmd.extend(["-c" if write_cookies else "-b", cookie_jar])
+    cmd.extend(["-w", "\n__HTTP_CODE__%{http_code}", url])
+    return cmd
+
+
+def curl_get(
+    url: str,
+    accept: str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    timeout: int = 14,
+    cookie_jar: str = "",
+    write_cookies: bool = False,
+    browser_nav: bool = False,
+    referer: str = "",
+):
+    cmd = build_curl_cmd(
+        url,
+        accept=accept,
+        timeout=timeout,
+        cookie_jar=cookie_jar,
+        write_cookies=write_cookies,
+        browser_nav=browser_nav,
+        referer=referer,
+    )
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         return 0, "", f"curl_rc={res.returncode}"
@@ -135,6 +175,16 @@ def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8"
     except Exception:
         code = 0
     return code, body, ""
+
+
+def warm_amazon_cookies(cookie_jar: str) -> None:
+    curl_get(
+        "https://www.amazon.in/",
+        timeout=12,
+        cookie_jar=cookie_jar,
+        write_cookies=True,
+        browser_nav=True,
+    )
 
 
 def _iter_jsonld_objects(html: str):
@@ -396,14 +446,23 @@ def parse_vijaysales_html(html: str, model: str) -> dict:
     return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_product_ld"}
 
 
-def check_direct_item(it: dict):
+def check_direct_item(it: dict, amz_cookie_jar: str = ""):
     site = it["site"]
-    attempts = 2 if site == "Flipkart" else 1
+    attempts = 2 if site in ("Flipkart", "Amazon.in") else 1
     last_diag = "unrun"
     for attempt in range(attempts):
         if attempt > 0:
             time.sleep(2.5)
-        code, html, err = curl_get(it["url"], timeout=14)
+        if site == "Amazon.in":
+            code, html, err = curl_get(
+                it["url"],
+                timeout=16,
+                cookie_jar=amz_cookie_jar,
+                browser_nav=True,
+                referer="https://www.amazon.in/",
+            )
+        else:
+            code, html, err = curl_get(it["url"], timeout=14)
         if code != 200 or not html:
             last_diag = f"http={code} {err}".strip()
             continue
@@ -550,22 +609,34 @@ def main() -> None:
     dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        item_futs = [ex.submit(check_direct_item, it) for it in DIRECT_ITEMS]
-        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
-        parsed = [f.result() for f in item_futs if f.result()]
-        for sf in sam_futs:
-            parsed.extend(sf.result())
+    amz_cookie_jar = ""
+    try:
+        fd, amz_cookie_jar = tempfile.mkstemp(prefix="amz_ck_", suffix=".txt")
+        os.close(fd)
+        warm_amazon_cookies(amz_cookie_jar)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            item_futs = [ex.submit(check_direct_item, it, amz_cookie_jar) for it in DIRECT_ITEMS]
+            sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
+            parsed = [f.result() for f in item_futs if f.result()]
+            for sf in sam_futs:
+                parsed.extend(sf.result())
+    finally:
+        if amz_cookie_jar and os.path.exists(amz_cookie_jar):
+            try:
+                os.unlink(amz_cookie_jar)
+            except Exception:
+                pass
 
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
     sam_ok = sum(1 for r in parsed if r["site"] == "Samsung.com")
     vs_ok = sum(1 for r in parsed if r["site"] == "Vijay Sales")
+    amz_parsed = sum(1 for r in parsed if r["site"] == "Amazon.in")
     amz_ok = sum(1 for r in parsed if r["site"] == "Amazon.in" and r["inStock"])
 
     print(
         f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
-        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/5 AmazonInStock={amz_ok}/5)"
+        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/5 Amazon={amz_parsed}/5[in_stock={amz_ok}])"
     )
     print(f"  Skipped direct-blocked retailers: {', '.join(UNAVAILABLE_RETAILERS)}")
 

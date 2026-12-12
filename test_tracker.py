@@ -107,6 +107,20 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertEqual(res["totalDisc"], 7000)
         self.assertEqual(res["eff"], 172999)
 
+    def test_amazon_curl_headers_include_sec_fetch_and_cookie_jar(self):
+        cmd = tracker.build_curl_cmd(
+            "https://www.amazon.in/dp/B0H6WGB9CK",
+            cookie_jar="/tmp/test.ck",
+            browser_nav=True,
+            referer="https://www.amazon.in/",
+        )
+        joined = " ".join(cmd)
+        self.assertIn("-b /tmp/test.ck", joined)
+        self.assertIn("Sec-Fetch-Dest: document", joined)
+        self.assertIn("Sec-Fetch-Mode: navigate", joined)
+        self.assertIn("Upgrade-Insecure-Requests: 1", joined)
+        self.assertIn("Referer: https://www.amazon.in/", joined)
+
     def test_amazon_parser_skips_missing_buybox_and_unavailable(self):
         html = (
             '<span id="productTitle">Samsung Galaxy S26 Ultra 5G (White, 12GB RAM, 256GB Storage)</span>'
