@@ -121,6 +121,12 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertIn("Upgrade-Insecure-Requests: 1", joined)
         self.assertIn("Referer: https://www.amazon.in/", joined)
 
+    def test_amazon_parser_reports_html_title_on_interstitial_mismatch(self):
+        html = "<html><head><title>Robot Check</title></head><body>Continue shopping</body></html>"
+        res = tracker.parse_amazon_html(html, "Z Fold8")
+        self.assertFalse(res["ok"])
+        self.assertIn("Robot Check", res["diag"])
+
     def test_amazon_parser_skips_missing_buybox_and_unavailable(self):
         html = (
             '<span id="productTitle">Samsung Galaxy S26 Ultra 5G (White, 12GB RAM, 256GB Storage)</span>'

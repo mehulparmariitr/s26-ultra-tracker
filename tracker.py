@@ -21,6 +21,11 @@ import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 
+try:
+    from curl_cffi import requests as cffi_requests
+except Exception:
+    cffi_requests = None
+
 UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -298,7 +303,10 @@ def parse_amazon_html(html: str, model: str) -> dict:
     title_m = re.search(r'id="productTitle"[^>]*>([^<]+)<', html)
     title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
     if not matches_model_256(model, title):
-        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{title[:50]}"}
+        htitle_m = re.search(r"<title[^>]*>([^<]+)</title>", html, re.I)
+        htitle = re.sub(r"\s+", " ", htitle_m.group(1)).strip() if htitle_m else ""
+        shown = title or f"page={htitle}"
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{shown[:60]}"}
 
     has_buybox = bool(re.search(r'id="buy-now-button"|id="add-to-cart-button"', html))
     avail_idx = html.find('id="availability"')
@@ -490,6 +498,85 @@ def check_direct_item(it: dict, amz_cookie_jar: str = ""):
     return None
 
 
+def check_amazon_items(items: list) -> list:
+    if not items:
+        return []
+    out = []
+    sess = None
+    amz_cookie_jar = ""
+    try:
+        if cffi_requests is not None:
+            sess = cffi_requests.Session(impersonate="chrome")
+            try:
+                sess.get("https://www.amazon.in/", headers={"Accept-Language": "en-IN,en;q=0.9"}, timeout=15)
+            except Exception:
+                pass
+        else:
+            fd, amz_cookie_jar = tempfile.mkstemp(prefix="amz_ck_", suffix=".txt")
+            os.close(fd)
+            warm_amazon_cookies(amz_cookie_jar)
+
+        for idx, it in enumerate(items):
+            if idx > 0:
+                time.sleep(1.0)
+            last_diag = "unrun"
+            row = None
+            for attempt in range(2):
+                if attempt > 0:
+                    time.sleep(2.5)
+                if sess is not None:
+                    try:
+                        r = sess.get(
+                            it["url"],
+                            headers={"Accept-Language": "en-IN,en;q=0.9", "Referer": "https://www.amazon.in/"},
+                            timeout=16,
+                        )
+                        code, html, err = r.status_code, r.text, ""
+                    except Exception as e:
+                        code, html, err = 0, "", str(e)[:60]
+                else:
+                    code, html, err = curl_get(
+                        it["url"],
+                        timeout=16,
+                        cookie_jar=amz_cookie_jar,
+                        browser_nav=True,
+                        referer="https://www.amazon.in/",
+                    )
+                if code != 200 or not html:
+                    last_diag = f"http={code} {err}".strip()
+                    continue
+                parsed = parse_amazon_html(html, it["model"])
+                if parsed["ok"]:
+                    row = {
+                        **it,
+                        "key": f"Amazon.in:{it['pid']}",
+                        "inStock": parsed["inStock"],
+                        "listed": parsed["listed"],
+                        "seller": parsed["seller"],
+                        "totalDisc": parsed["totalDisc"],
+                        "offerDesc": parsed["offerDesc"],
+                        "eff": parsed["eff"],
+                    }
+                    break
+                last_diag = parsed.get("diag", "parse_fail")
+            if row:
+                out.append(row)
+            else:
+                print(f"  [MISS] {it['model']} | Amazon.in {it['color']}: {last_diag}")
+    finally:
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
+        if amz_cookie_jar and os.path.exists(amz_cookie_jar):
+            try:
+                os.unlink(amz_cookie_jar)
+            except Exception:
+                pass
+    return out
+
+
 def check_samsung_page(cfg: dict) -> list:
     code, html, err = curl_get(cfg["url"], timeout=16)
     if code != 200 or not html:
@@ -609,23 +696,16 @@ def main() -> None:
     dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    amz_cookie_jar = ""
-    try:
-        fd, amz_cookie_jar = tempfile.mkstemp(prefix="amz_ck_", suffix=".txt")
-        os.close(fd)
-        warm_amazon_cookies(amz_cookie_jar)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-            item_futs = [ex.submit(check_direct_item, it, amz_cookie_jar) for it in DIRECT_ITEMS]
-            sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
-            parsed = [f.result() for f in item_futs if f.result()]
-            for sf in sam_futs:
-                parsed.extend(sf.result())
-    finally:
-        if amz_cookie_jar and os.path.exists(amz_cookie_jar):
-            try:
-                os.unlink(amz_cookie_jar)
-            except Exception:
-                pass
+    non_amz_items = [it for it in DIRECT_ITEMS if it["site"] != "Amazon.in"]
+    amz_items = [it for it in DIRECT_ITEMS if it["site"] == "Amazon.in"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        item_futs = [ex.submit(check_direct_item, it) for it in non_amz_items]
+        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
+        amz_fut = ex.submit(check_amazon_items, amz_items)
+        parsed = [f.result() for f in item_futs if f.result()]
+        for sf in sam_futs:
+            parsed.extend(sf.result())
+        parsed.extend(amz_fut.result())
 
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
