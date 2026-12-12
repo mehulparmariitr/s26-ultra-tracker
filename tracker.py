@@ -66,6 +66,8 @@ DIRECT_ITEMS = [
     {"model": "S26 Ultra", "site": "Vijay Sales", "color": "White", "pid": "252443", "url": "https://www.vijaysales.com/p/P252441/252443/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-white"},
     # Vijay Sales — Z Fold8 256GB (standard)
     {"model": "Z Fold8", "site": "Vijay Sales", "color": "Graphite", "pid": "259589", "url": "https://www.vijaysales.com/p/P259585/259589/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-graphite"},
+    {"model": "Z Fold8", "site": "Vijay Sales", "color": "Lavender", "pid": "259585", "url": "https://www.vijaysales.com/p/P259585/259585/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-lavender"},
+    {"model": "Z Fold8", "site": "Vijay Sales", "color": "Cream", "pid": "259590", "url": "https://www.vijaysales.com/p/P259585/259590/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-cream"},
 ]
 
 SAMSUNG_PAGES = [
@@ -716,7 +718,7 @@ def main() -> None:
 
     print(
         f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
-        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/5 Amazon={amz_parsed}/5[in_stock={amz_ok}])"
+        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/7 Amazon={amz_parsed}/5[in_stock={amz_ok}])"
     )
     print(f"  Skipped direct-blocked retailers: {', '.join(UNAVAILABLE_RETAILERS)}")
 
