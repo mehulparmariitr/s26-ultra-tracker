@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""24/7 Samsung Galaxy S26 Ultra 5G (12GB/256GB) deal tracker (India).
-Runs every 15 min on GitHub Actions; sends iPhone push (ntfy.sh) + optional personal Gmail SMTP.
-Alert rules:
-  - Alert threshold: strictly effective < Rs. 1,10,000 (immediate alert; repeats every ~1 hour if same deal persists).
+"""24/7 direct retailer price tracker (India) for:
+  - Samsung Galaxy S26 Ultra 5G (12GB/256GB): strictly effective < Rs. 1,10,000
+  - Samsung Galaxy Z Fold8 5G (12GB/256GB, standard): strictly effective < Rs. 1,45,000
+
+Checks official retailer websites directly (Flipkart, Amazon.in, Samsung.com India, Vijay Sales).
+No third-party price aggregators. Sends iPhone push (ntfy.sh) + personal Gmail SMTP on deal hits.
+Health checks are silent (stdout logs only).
 """
 import concurrent.futures
 import datetime
@@ -22,22 +25,52 @@ UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-ITEMS = [
-    {"site": "Flipkart", "pos": 2, "color": "Black", "pid": "MOBHKGAPRHSYRRH4", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPRHSYRRH4"},
-    {"site": "Flipkart", "pos": 2, "color": "Cobalt Violet", "pid": "MOBHKGAPUXRHVXHZ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUXRHVXHZ"},
-    {"site": "Flipkart", "pos": 2, "color": "White", "pid": "MOBHKGAPAUFFEHR5", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPAUFFEHR5"},
-    {"site": "Flipkart", "pos": 2, "color": "Sky Blue", "pid": "MOBHKGAPUGH5KGWK", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUGH5KGWK"},
-    {"site": "Flipkart", "pos": 2, "color": "Silver Shadow", "pid": "MOBHZ7T3MPKXGDXJ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHZ7T3MPKXGDXJ"},
-    {"site": "Amazon.in", "pos": 63, "color": "Black", "pid": "B0GL8FNY5G", "url": "https://www.amazon.in/dp/B0GL8FNY5G"},
-    {"site": "Amazon.in", "pos": 63, "color": "Cobalt Violet", "pid": "B0GL8G49LV", "url": "https://www.amazon.in/dp/B0GL8G49LV"},
-    {"site": "Amazon.in", "pos": 63, "color": "Sky Blue", "pid": "B0GL85WGTZ", "url": "https://www.amazon.in/dp/B0GL85WGTZ"},
-    {"site": "Amazon.in", "pos": 63, "color": "White", "pid": "B0GL8H5TY1", "url": "https://www.amazon.in/dp/B0GL8H5TY1"},
-    {"site": "Croma", "pos": 71, "color": "Black", "pid": "321494", "url": "https://www.croma.com/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-black-/p/321494"},
-    {"site": "Croma", "pos": 71, "color": "Cobalt Violet", "pid": "321497", "url": "https://www.croma.com/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-cobalt-violet-/p/321497"},
-    {"site": "Reliance Digital", "pos": 6607, "color": "Black", "pid": "samsung-galaxy-s26-ultra-5g-256-gb-12-gb-ram-with-built-in-privacy-display-ai-phone-photo-assist-creative-studio-5000-mah-battery-black-mobile-phone-mm3con-9959781", "url": "https://www.reliancedigital.in/product/samsung-galaxy-s26-ultra-5g-256-gb-12-gb-ram-with-built-in-privacy-display-ai-phone-photo-assist-creative-studio-5000-mah-battery-black-mobile-phone-mm3con-9959781"},
-    {"site": "Reliance Digital", "pos": 6607, "color": "Sky Blue", "pid": "samsung-galaxy-s26-ultra-5g-256-gb-12-gb-ram-with-built-in-privacy-display-ai-phone-photo-assist-creative-studio-5000-mah-battery-sky-blue-mobile-phone-mm3con-9959784", "url": "https://www.reliancedigital.in/product/samsung-galaxy-s26-ultra-5g-256-gb-12-gb-ram-with-built-in-privacy-display-ai-phone-photo-assist-creative-studio-5000-mah-battery-sky-blue-mobile-phone-mm3con-9959784"},
-    {"site": "Samsung.com", "pos": 4544, "color": "Black", "pid": "/in/smartphones/galaxy-s26-ultra/?SM-S948BZKBINS", "url": "https://www.samsung.com/in/smartphones/galaxy-s26-ultra/buy/?modelCode=SM-S948BZKBINS"},
-    {"site": "Samsung.com", "pos": 4544, "color": "White", "pid": "/in/smartphones/galaxy-s26-ultra/?SM-S948BZWBINS", "url": "https://www.samsung.com/in/smartphones/galaxy-s26-ultra/buy/?modelCode=SM-S948BZWBINS"},
+THRESHOLDS = {
+    "S26 Ultra": 110000,
+    "Z Fold8": 145000,
+}
+
+PRICE_BOUNDS = {
+    "S26 Ultra": (80000, 210000),
+    "Z Fold8": (100000, 260000),
+}
+
+DIRECT_ITEMS = [
+    # Flipkart — S26 Ultra 256GB
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Black", "pid": "MOBHKGAPRHSYRRH4", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPRHSYRRH4"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Cobalt Violet", "pid": "MOBHKGAPUXRHVXHZ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUXRHVXHZ"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "White", "pid": "MOBHKGAPAUFFEHR5", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPAUFFEHR5"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Sky Blue", "pid": "MOBHKGAPUGH5KGWK", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUGH5KGWK"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Silver Shadow", "pid": "MOBHZ7T3MPKXGDXJ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHZ7T3MPKXGDXJ"},
+    # Flipkart — Z Fold8 256GB (standard)
+    {"model": "Z Fold8", "site": "Flipkart", "color": "Graphite", "pid": "MOBHZUFNY5F7NZZY", "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-graphite-256-gb/p/itm604077a20c602?pid=MOBHZUFNY5F7NZZY"},
+    {"model": "Z Fold8", "site": "Flipkart", "color": "Cream", "pid": "MOBHZUFNKRSAH3YA", "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNKRSAH3YA"},
+    {"model": "Z Fold8", "site": "Flipkart", "color": "Lavender", "pid": "MOBHZUFNWRGWPBGU", "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNWRGWPBGU"},
+    # Amazon.in — S26 Ultra 256GB
+    {"model": "S26 Ultra", "site": "Amazon.in", "color": "Black", "pid": "B0GL8FNY5G", "url": "https://www.amazon.in/dp/B0GL8FNY5G"},
+    {"model": "S26 Ultra", "site": "Amazon.in", "color": "Cobalt Violet", "pid": "B0GL8G49LV", "url": "https://www.amazon.in/dp/B0GL8G49LV"},
+    {"model": "S26 Ultra", "site": "Amazon.in", "color": "Sky Blue", "pid": "B0GL85WGTZ", "url": "https://www.amazon.in/dp/B0GL85WGTZ"},
+    {"model": "S26 Ultra", "site": "Amazon.in", "color": "White", "pid": "B0GL8H5TY1", "url": "https://www.amazon.in/dp/B0GL8H5TY1"},
+    # Amazon.in — Z Fold8 256GB (standard)
+    {"model": "Z Fold8", "site": "Amazon.in", "color": "Cream", "pid": "B0H6WGB9CK", "url": "https://www.amazon.in/dp/B0H6WGB9CK"},
+    # Vijay Sales — S26 Ultra 256GB
+    {"model": "S26 Ultra", "site": "Vijay Sales", "color": "Black", "pid": "252441", "url": "https://www.vijaysales.com/p/P252441/252441/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-black"},
+    {"model": "S26 Ultra", "site": "Vijay Sales", "color": "Cobalt Violet", "pid": "252442", "url": "https://www.vijaysales.com/p/P252441/252442/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-cobalt-violet"},
+    {"model": "S26 Ultra", "site": "Vijay Sales", "color": "Sky Blue", "pid": "252440", "url": "https://www.vijaysales.com/p/P252441/252440/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-sky-blue"},
+    {"model": "S26 Ultra", "site": "Vijay Sales", "color": "White", "pid": "252443", "url": "https://www.vijaysales.com/p/P252441/252443/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-white"},
+    # Vijay Sales — Z Fold8 256GB (standard)
+    {"model": "Z Fold8", "site": "Vijay Sales", "color": "Graphite", "pid": "259589", "url": "https://www.vijaysales.com/p/P259585/259589/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-graphite"},
+]
+
+SAMSUNG_PAGES = [
+    {"model": "S26 Ultra", "skuPrefix": "SM-S948", "url": "https://www.samsung.com/in/smartphones/galaxy-s26-ultra/buy/"},
+    {"model": "Z Fold8", "skuPrefix": "SM-F971", "url": "https://www.samsung.com/in/smartphones/galaxy-z-fold8/buy/"},
+]
+
+UNAVAILABLE_RETAILERS = [
+    "Croma (HTTP 403 direct)",
+    "Reliance Digital (HTTP 403 direct)",
+    "JioMart (client-rendered price, API HTTP 404/403)",
 ]
 
 STATE_FILE = "state.json"
@@ -60,7 +93,31 @@ def fmt_inr(n: int) -> str:
     return ",".join(reversed(parts)) + "," + last3
 
 
-def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8", timeout: int = 12):
+def meets_threshold(model: str, eff_price: int) -> bool:
+    limit = THRESHOLDS.get(model)
+    return limit is not None and eff_price > 0 and eff_price < limit
+
+
+def matches_model_256(model: str, title: str) -> bool:
+    if not title:
+        return False
+    t = re.sub(r"\s+", " ", title).strip()
+    if re.search(r"\b(used|renewed|refurbished|pre-owned|open\s*box)\b", t, re.I):
+        return False
+    if re.search(r"\+\s*samsung\s*care", t, re.I):
+        return False
+    if not re.search(r"\b256\s*GB\b", t, re.I):
+        return False
+    if re.search(r"\b(512\s*GB|1\s*TB)\b", t, re.I):
+        return False
+    if model == "S26 Ultra":
+        return bool(re.search(r"\bS26\s+Ultra\b", t, re.I))
+    if model == "Z Fold8":
+        return bool(re.search(r"\bZ\s*Fold\s*8\b", t, re.I)) and not re.search(r"\bUltra\b", t, re.I)
+    return False
+
+
+def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8", timeout: int = 14):
     cmd = [
         "curl", "-sSL", "--compressed", "--max-time", str(timeout),
         "-A", UA,
@@ -80,105 +137,67 @@ def curl_get(url: str, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8"
     return code, body, ""
 
 
-def http_json(url: str, timeout: int = 12):
-    code, body, err = curl_get(url, accept="application/json,*/*;q=0.8", timeout=timeout)
-    if code == 200 and body:
+def _iter_jsonld_objects(html: str):
+    for m in re.finditer(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I):
+        raw = m.group(1).strip()
+        if not raw:
+            continue
         try:
-            return json.loads(body), code, ""
-        except Exception as e:
-            return {}, code, f"json_err={e}"
-    return {}, code, err or f"http={code}"
+            parsed = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(parsed, list):
+            for obj in parsed:
+                if isinstance(obj, dict):
+                    yield obj
+        elif isinstance(parsed, dict):
+            yield parsed
 
 
-def parse_iso(s: str):
-    if not s:
-        return None
-    try:
-        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except Exception:
-        return None
-
-
-def is_active(offer: dict, now_dt: datetime.datetime) -> bool:
-    if offer.get("showOffer") is False:
-        return False
-    drs = offer.get("date_ranges") or []
-    if not drs:
-        return offer.get("isActiveCurrently") is True
-    for r in drs:
-        s = parse_iso(r.get("start"))
-        e = parse_iso(r.get("end"))
-        if s and e and s <= now_dt < e:
-            return True
-    return False
-
-
-def calc_disc(offer: dict, price: float) -> float:
-    if not offer or price <= 0:
-        return 0.0
-    min_th = float(offer.get("min_threshold") or 0)
-    if min_th > 0 and price < min_th:
-        return 0.0
-    disc = float(offer.get("discount") or 0)
-    max_lim = float(offer.get("max_discount_limit") or 0)
-    title = str(offer.get("title") or "")
-    dvt = offer.get("discount_value_type")
-    is_pct = (dvt == 1) or (dvt == 0 and 0 < disc <= 100 and max_lim > 0 and "%" in title)
-    out = 0.0
-    if is_pct:
-        out = (price * disc) / 100.0
-        if max_lim > 0:
-            out = min(out, max_lim)
-    elif dvt == 0:
-        out = disc
-    return out if (0 < out <= 30000) else 0.0
-
-
-def fetch_flipkart_live(url: str) -> dict:
-    last = {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False, "diag": "unrun"}
-    for attempt in range(2):
-        if attempt > 0:
-            time.sleep(2.5)
-        res = _fetch_flipkart_once(url)
-        last = res
-        if res["ok"]:
-            return res
-    return last
-
-
-def _fetch_flipkart_once(url: str) -> dict:
-    code, html, err = curl_get(url, timeout=14)
-    if code != 200 or not html:
-        return {"ok": False, "liveListed": 0, "seller": "", "fkBankPrice": 0, "inStock": False, "diag": f"fk_http={code} {err}"}
-    prices = [int(m.replace(",", "")) for m in re.findall(r'"text":"₹([0-9,]+)"', html)]
-    prices = [n for n in prices if 80000 <= n <= 200000]
-
+def parse_flipkart_html(html: str, model: str) -> dict:
+    lo, hi = PRICE_BOUNDS[model]
     ld_price = 0
     ld_in_stock = None
-    ld_m = re.search(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I)
-    if ld_m:
-        try:
-            ld = json.loads(ld_m.group(1))
-            prod = next((x for x in ld if isinstance(x, dict) and x.get("@type") == "Product"), None) if isinstance(ld, list) else ld
-            if isinstance(prod, dict):
-                offers = prod.get("offers") or {}
-                p = int(float(offers.get("price") or 0))
-                if 80000 <= p <= 200000:
+    ld_name = ""
+
+    for obj in _iter_jsonld_objects(html):
+        if obj.get("@type") == "Product":
+            ld_name = str(obj.get("name") or "")
+            offers = obj.get("offers") or {}
+            if isinstance(offers, list) and offers:
+                offers = offers[0]
+            if isinstance(offers, dict):
+                try:
+                    p = int(float(offers.get("price") or 0))
+                except Exception:
+                    p = 0
+                if lo <= p <= hi:
                     ld_price = p
                 avail = str(offers.get("availability") or "")
                 if "InStock" in avail:
                     ld_in_stock = True
                 elif "OutOfStock" in avail:
                     ld_in_stock = False
-        except Exception:
-            pass
+            break
 
-    cands = [p for p in [prices[0] if prices else 0, ld_price] if 80000 <= p <= 200000]
-    live_listed = min(cands) if cands else 0
+    title_m = re.search(r'"(?:newTitle|title|productTitle)":"([^"]+)"', html)
+    title_cand = ld_name or (title_m.group(1) if title_m else "")
+    if title_cand and not matches_model_256(model, title_cand):
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{title_cand[:50]}"}
+
+    if lo <= ld_price <= hi:
+        listed = ld_price
+    else:
+        prices = [int(m.replace(",", "")) for m in re.findall(r'"text":"₹([0-9,]+)"', html)]
+        prices = [n for n in prices if lo <= n <= hi]
+        listed = prices[0] if prices else 0
+    if listed < lo:
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"no_price ld={ld_price}"}
+
     seller_m = re.search(r'"text":"Seller:\s*([^"]+)"', html)
     seller = seller_m.group(1) if seller_m else ""
 
-    bank_raw = []
+    bank_vals = []
     for pat in [
         r'"text":"with Bank offer(?:\s*\+\s*more)?"[\s\S]{0,400}?"text":"₹([0-9,]+)"',
         r'"text":"Buy at ₹([0-9,]+)"',
@@ -187,110 +206,272 @@ def _fetch_flipkart_once(url: str) -> dict:
         bm = re.search(pat, html)
         if bm:
             val = int(bm.group(1).replace(",", ""))
-            if 80000 <= val < live_listed and (live_listed - val) <= 30000:
-                bank_raw.append(val)
-    fk_bank_price = min(bank_raw) if bank_raw else 0
+            if lo <= val < listed and (listed - val) <= 30000:
+                bank_vals.append(val)
+
+    fk_bank_price = min(bank_vals) if bank_vals else 0
+    total_disc = (listed - fk_bank_price) if fk_bank_price else 0
+    eff = listed - total_disc
+    offer_desc = f"-Rs. {fmt_inr(total_disc)} Flipkart live Bank offer" if total_disc > 0 else ""
 
     has_buy = bool(re.search(r'"text":"Buy now"|"text":"Buy with EMI"|"text":"Add to cart"', html, re.I))
     has_notify = bool(re.search(r'"text":"Notify Me"|"text":"Currently out of stock"|"text":"Sold Out"', html, re.I))
     in_stock = False if has_notify else (True if has_buy else bool(ld_in_stock))
-    diag = f"fk_http={code} len={len(html)} prices={len(prices)} ld={ld_price}" if live_listed < 80000 else "ok"
-    return {
-        "ok": live_listed >= 80000,
-        "liveListed": live_listed,
-        "seller": seller,
-        "fkBankPrice": fk_bank_price,
-        "inStock": in_stock,
-        "diag": diag,
-    }
-
-
-def check_item(it: dict, now_dt: datetime.datetime):
-    pos = it["pos"]
-    pid_enc = urllib.parse.quote(it["pid"], safe="")
-    listed = 0
-    in_stock = False
-    seller = ""
-    fk_live = None
-    fk_direct_ok = False
-    diag = ""
-
-    off_url = f"https://search-new.bitbns.com/buyhatke/offers/getPidOffers?pos={pos}&pid={pid_enc}"
-    pd_url = f"https://buyhatke.com/api/productData?pos={pos}&pid={pid_enc}"
-
-    if pos == 2:
-        fk_live = fetch_flipkart_live(it["url"])
-        off_res, _, _ = http_json(off_url)
-        if fk_live["ok"]:
-            fk_direct_ok = True
-            listed = fk_live["liveListed"]
-            seller = fk_live["seller"]
-            in_stock = fk_live["inStock"]
-        else:
-            diag = fk_live.get("diag", "")
-            pd_res, pd_code, pd_err = http_json(pd_url)
-            pd = pd_res.get("data") or {}
-            listed = float(pd.get("cur_price") or 0)
-            in_stock = (pd.get("inStock") != 0) and (pd.get("oos") != 1)
-            if not listed:
-                diag += f" | bh_pd={pd_code} {pd_err}"
-    else:
-        pd_res, pd_code, pd_err = http_json(pd_url)
-        off_res, _, _ = http_json(off_url)
-        pd = pd_res.get("data") or {}
-        listed = float(pd.get("cur_price") or 0)
-        in_stock = (pd.get("inStock") != 0) and (pd.get("oos") != 1)
-        if not listed:
-            diag = f"bh_pd={pd_code} {pd_err}"
-
-    if not listed or listed < 80000 or (listed % 1 != 0):
-        print(f"  [MISS] {it['site']} {it['color']}: {diag}")
-        return None
-    listed = int(listed)
-
-    offers = [o for o in (off_res.get("offers") or []) if is_active(o, now_dt)]
-    best_bank, best_bank_title = 0.0, ""
-    best_coupon, best_coupon_title = 0.0, ""
-    for o in offers:
-        title = str(o.get("title") or "")
-        if o.get("is_bank") == 1:
-            d = calc_disc(o, listed)
-            if d > best_bank:
-                best_bank, best_bank_title = d, title
-        elif pos == 63 and re.search(r"coupon", title, re.I):
-            d = calc_disc(o, listed)
-            if d > best_coupon:
-                best_coupon, best_coupon_title = d, title
-
-    if pos == 63:
-        prime5 = round((listed - best_coupon) * 0.05)
-        if prime5 > best_bank:
-            best_bank, best_bank_title = float(prime5), "Amazon Pay ICICI 5% Prime"
-
-    if pos == 2 and fk_live and fk_live["ok"] and 80000 <= fk_live["fkBankPrice"] < listed:
-        live_fk_disc = listed - fk_live["fkBankPrice"]
-        if live_fk_disc <= 30000:
-            best_bank, best_bank_title = float(live_fk_disc), "Flipkart live Bank offer"
-
-    total_disc = round(best_bank + best_coupon)
-    parts = []
-    if best_coupon > 0:
-        parts.append(f"-Rs. {fmt_inr(round(best_coupon))} {best_coupon_title}")
-    if best_bank > 0:
-        parts.append(f"-Rs. {fmt_inr(round(best_bank))} {best_bank_title}")
-    eff = listed - total_disc
 
     return {
-        **it,
-        "key": f"{pos}:{it['pid']}",
-        "fkDirectOk": fk_direct_ok,
+        "ok": True,
         "inStock": in_stock,
         "listed": listed,
-        "seller": seller,
         "totalDisc": total_disc,
-        "offerDesc": " + ".join(parts),
         "eff": eff,
+        "seller": seller,
+        "offerDesc": offer_desc,
+        "diag": "ok",
     }
+
+
+def _extract_amazon_box_amount(html: str, box_id: str) -> int:
+    marker = f'id="itembox-{box_id}"'
+    idx = html.find(marker)
+    if idx < 0:
+        return 0
+    snip = re.sub(r"<[^>]+>", " ", html[idx:idx + 900])
+    m = re.search(r"₹\s*([0-9,]+)(?:\.\d+)?", snip)
+    if not m:
+        return 0
+    val = int(m.group(1).replace(",", ""))
+    return val if 0 < val <= 30000 else 0
+
+
+def parse_amazon_html(html: str, model: str) -> dict:
+    lo, hi = PRICE_BOUNDS[model]
+    title_m = re.search(r'id="productTitle"[^>]*>([^<]+)<', html)
+    title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
+    if not matches_model_256(model, title):
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{title[:50]}"}
+
+    has_buybox = bool(re.search(r'id="buy-now-button"|id="add-to-cart-button"', html))
+    avail_idx = html.find('id="availability"')
+    avail_txt = re.sub(r"<[^>]+>", " ", html[avail_idx:avail_idx + 500]) if avail_idx >= 0 else ""
+    is_unavail = bool(re.search(r"Currently unavailable|Temporarily out of stock", avail_txt, re.I))
+    if not has_buybox or is_unavail:
+        return {"ok": True, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_buybox"}
+
+    core_idx = html.find("corePriceDisplay_desktop_feature_div")
+    if core_idx < 0:
+        core_idx = html.find("corePrice_desktop")
+    if core_idx < 0:
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_core_price"}
+
+    core = html[core_idx:core_idx + 3000]
+    pm = (
+        re.search(r'priceToPay[\s\S]{0,400}?a-price-whole[^>]*>([0-9,]+)', core)
+        or re.search(r'a-price-whole[^>]*>([0-9,]+)', core)
+    )
+    if not pm:
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_price_whole"}
+
+    listed = int(pm.group(1).replace(",", ""))
+    if not (lo <= listed <= hi):
+        return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"price_oob:{listed}"}
+
+    bank_disc = _extract_amazon_box_amount(html, "InstantBankDiscount")
+    cb_disc = _extract_amazon_box_amount(html, "GCCashback")
+    # Never stack bank instant + Amazon Pay ICICI cashback speculatively; take the explicit max.
+    if bank_disc >= cb_disc and bank_disc > 0:
+        total_disc = bank_disc
+        offer_desc = f"-Rs. {fmt_inr(bank_disc)} Amazon Instant Bank Discount"
+    elif cb_disc > 0:
+        total_disc = cb_disc
+        offer_desc = f"-Rs. {fmt_inr(cb_disc)} Amazon Pay ICICI Cashback"
+    else:
+        total_disc = 0
+        offer_desc = ""
+
+    seller_m = re.search(r'id="sellerProfileTriggerId"[^>]*>([^<]+)<', html)
+    seller = seller_m.group(1).strip() if seller_m else ""
+
+    return {
+        "ok": True,
+        "inStock": True,
+        "listed": listed,
+        "totalDisc": total_disc,
+        "eff": listed - total_disc,
+        "seller": seller,
+        "offerDesc": offer_desc,
+        "diag": "ok",
+    }
+
+
+def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str) -> list:
+    lo, hi = PRICE_BOUNDS[model]
+    # Explicit instant bank discount only (excludes First Purchase Benefit, Corporate+, Exchange Bonus, EMI)
+    bank_matches = [
+        int(m.group(1).replace(",", ""))
+        for m in re.finditer(r"₹\s*([0-9,]+)\s*instant\s+bank\s+discount", html, re.I)
+    ]
+    bank_matches = [v for v in bank_matches if 0 < v <= 30000]
+    bank_disc = max(bank_matches) if bank_matches else 0
+    offer_desc = f"-Rs. {fmt_inr(bank_disc)} Samsung instant bank discount" if bank_disc > 0 else ""
+
+    rows = []
+    seen_skus = set()
+    for obj in _iter_jsonld_objects(html):
+        if obj.get("@type") != "ProductGroup" or not isinstance(obj.get("hasVariant"), list):
+            continue
+        for v in obj["hasVariant"]:
+            if not isinstance(v, dict):
+                continue
+            sku = str(v.get("sku") or "").strip()
+            name = re.sub(r"\s+", " ", str(v.get("name") or "")).strip()
+            if not sku.startswith(sku_prefix) or sku in seen_skus:
+                continue
+            if not matches_model_256(model, name):
+                continue
+            offers = v.get("offers") or {}
+            if not isinstance(offers, dict):
+                continue
+            try:
+                listed = int(float(offers.get("price") or 0))
+            except Exception:
+                listed = 0
+            if not (lo <= listed <= hi):
+                continue
+            avail = str(offers.get("availability") or "")
+            in_stock = "InStock" in avail
+            color = re.sub(r"^.*\b\d+\s*GB\s*", "", name).strip() or sku
+            seen_skus.add(sku)
+            full_sku = sku if sku.endswith("INS") else f"{sku}INS"
+            rows.append({
+                "model": model,
+                "site": "Samsung.com",
+                "color": color,
+                "pid": sku,
+                "url": f"{base_url}?modelCode={full_sku}",
+                "key": f"Samsung.com:{sku}",
+                "inStock": in_stock,
+                "listed": listed,
+                "seller": "Samsung India",
+                "totalDisc": bank_disc,
+                "offerDesc": offer_desc,
+                "eff": listed - bank_disc,
+            })
+    return rows
+
+
+def parse_vijaysales_html(html: str, model: str) -> dict:
+    lo, hi = PRICE_BOUNDS[model]
+    for obj in _iter_jsonld_objects(html):
+        if obj.get("@type") != "Product":
+            continue
+        name = str(obj.get("name") or "")
+        if not matches_model_256(model, name):
+            return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{name[:50]}"}
+        offers = obj.get("offers") or {}
+        if isinstance(offers, list) and offers:
+            offers = offers[0]
+        if not isinstance(offers, dict):
+            continue
+        cond = str(offers.get("itemCondition") or "")
+        if cond and "NewCondition" not in cond:
+            return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"cond:{cond}"}
+        try:
+            listed = int(float(offers.get("price") or offers.get("lowPrice") or 0))
+        except Exception:
+            listed = 0
+        if not (lo <= listed <= hi):
+            return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"price_oob:{listed}"}
+        avail = str(offers.get("availability") or "")
+        in_stock = "InStock" in avail
+        return {
+            "ok": True,
+            "inStock": in_stock,
+            "listed": listed,
+            "totalDisc": 0,
+            "eff": listed,
+            "seller": "Vijay Sales",
+            "offerDesc": "",
+            "diag": "ok",
+        }
+    return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_product_ld"}
+
+
+def check_direct_item(it: dict):
+    site = it["site"]
+    attempts = 2 if site == "Flipkart" else 1
+    last_diag = "unrun"
+    for attempt in range(attempts):
+        if attempt > 0:
+            time.sleep(2.5)
+        code, html, err = curl_get(it["url"], timeout=14)
+        if code != 200 or not html:
+            last_diag = f"http={code} {err}".strip()
+            continue
+        if site == "Flipkart":
+            parsed = parse_flipkart_html(html, it["model"])
+        elif site == "Amazon.in":
+            parsed = parse_amazon_html(html, it["model"])
+        elif site == "Vijay Sales":
+            parsed = parse_vijaysales_html(html, it["model"])
+        else:
+            return None
+        if parsed["ok"]:
+            return {
+                **it,
+                "key": f"{site}:{it['pid']}",
+                "inStock": parsed["inStock"],
+                "listed": parsed["listed"],
+                "seller": parsed["seller"],
+                "totalDisc": parsed["totalDisc"],
+                "offerDesc": parsed["offerDesc"],
+                "eff": parsed["eff"],
+            }
+        last_diag = parsed.get("diag", "parse_fail")
+    print(f"  [MISS] {it['model']} | {site} {it['color']}: {last_diag}")
+    return None
+
+
+def check_samsung_page(cfg: dict) -> list:
+    code, html, err = curl_get(cfg["url"], timeout=16)
+    if code != 200 or not html:
+        print(f"  [MISS] {cfg['model']} | Samsung.com: http={code} {err}".strip())
+        return []
+    rows = parse_samsung_html(html, cfg["model"], cfg["skuPrefix"], cfg["url"])
+    if not rows:
+        print(f"  [MISS] {cfg['model']} | Samsung.com: no 256GB variants parsed")
+    return rows
+
+
+def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> list:
+    hits = []
+    for r in rows:
+        if not r.get("inStock"):
+            continue
+        if not meets_threshold(r["model"], r["eff"]):
+            continue
+        sig = f"{r['key']}|{r['listed']}|{r['eff']}"
+        last_ts = int(buy_last.get(sig) or 0)
+        if (now_ts - last_ts) >= BUY_ZONE_REPEAT_SEC:
+            hits.append({**r, "sig": sig, "needPush": True, "needEmail": has_gmail})
+    hits.sort(key=lambda h: (h["model"], h["eff"]))
+    return hits
+
+
+def format_alert(hits: list, ist_str: str, prefix: str = ""):
+    best = hits[0]
+    models = sorted({h["model"] for h in hits})
+    header_model = " & ".join(models)
+    title = f"{prefix}{best['model']}: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
+    lines = []
+    for h in hits:
+        s_tag = f" [{h['seller']}]" if h.get("seller") else ""
+        o_tag = f", {h['offerDesc']}" if h.get("offerDesc") else ""
+        lines.append(
+            f"- {h['model']} | {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
+            f"(Listed Rs. {fmt_inr(h['listed'])}{o_tag}) | {h['url']}"
+        )
+    body = f"{prefix}{header_model} 256GB Direct Deal ({ist_str})\n\n" + "\n".join(lines)
+    return title, body
 
 
 def send_ntfy(title: str, body: str, click_url: str = "", priority: str = "high") -> bool:
@@ -366,100 +547,79 @@ def main() -> None:
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     ist_str = now_dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
     test_alert = os.environ.get("TEST_ALERT", "").lower() == "true"
+    dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-        raw = list(ex.map(lambda it: check_item(it, now_dt), ITEMS))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        item_futs = [ex.submit(check_direct_item, it) for it in DIRECT_ITEMS]
+        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
+        parsed = [f.result() for f in item_futs if f.result()]
+        for sf in sam_futs:
+            parsed.extend(sf.result())
 
-    parsed = [r for r in raw if r]
-    fk_direct_count = sum(1 for r in parsed if r["fkDirectOk"])
-    in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: r["eff"])
-    lowest = in_stock_rows[0] if in_stock_rows else None
+    in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
+    fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
+    sam_ok = sum(1 for r in parsed if r["site"] == "Samsung.com")
+    vs_ok = sum(1 for r in parsed if r["site"] == "Vijay Sales")
+    amz_ok = sum(1 for r in parsed if r["site"] == "Amazon.in" and r["inStock"])
 
-    print(f"[{ist_str}] parsed={len(parsed)}/15 fk_direct={fk_direct_count}/5 in_stock={len(in_stock_rows)}")
-    for r in in_stock_rows[:6]:
-        seller_tag = f" [{r['seller']}]" if r["seller"] else ""
-        print(f"  {r['site']} {r['color']}{seller_tag}: Rs. {fmt_inr(r['eff'])} eff (Listed Rs. {fmt_inr(r['listed'])}, {r['offerDesc']})")
+    print(
+        f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
+        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/5 AmazonInStock={amz_ok}/5)"
+    )
+    print(f"  Skipped direct-blocked retailers: {', '.join(UNAVAILABLE_RETAILERS)}")
+
+    for model in ("S26 Ultra", "Z Fold8"):
+        m_rows = [r for r in in_stock_rows if r["model"] == model]
+        print(f"  [{model} < Rs. {fmt_inr(THRESHOLDS[model])}] in_stock={len(m_rows)}")
+        for r in m_rows[:5]:
+            s_tag = f" [{r['seller']}]" if r.get("seller") else ""
+            o_tag = f", {r['offerDesc']}" if r.get("offerDesc") else ""
+            print(f"    {r['site']} {r['color']}{s_tag}: Rs. {fmt_inr(r['eff'])} eff (Listed Rs. {fmt_inr(r['listed'])}{o_tag})")
+
+    if dry_run:
+        print("DRY_RUN=true: skipping state write and notifications")
+        return
 
     state = load_state()
     old_state_json = json.dumps(state, sort_keys=True)
-    seen = dict(state.get("seen") or {})
     buy_last = dict(state.get("buyZoneLastSent") or {})
 
-    is_blind = len(parsed) < 3
+    is_blind = len(in_stock_rows) < 3
     blind_runs = (int(state.get("blindRuns") or 0) + 1) if is_blind else 0
-    health_alerted = bool(state.get("healthAlerted")) if is_blind else False
-
-    # Health warning notifications disabled per user preference (only <1.1L deal alerts send push/email).
     if blind_runs >= 2 and not test_alert:
-        print(f"Health note (silent): parsed={len(parsed)}/15 fk_direct={fk_direct_count}/5 blind_runs={blind_runs}")
+        print(f"Health note (silent): in_stock={len(in_stock_rows)} parsed={len(parsed)} blind_runs={blind_runs}")
 
-    hits = []
-    for r in in_stock_rows:
-        is_buy_now = r["eff"] < 110000
-        if not is_buy_now:
-            continue
-        sig = f"{r['key']}|{r['listed']}|{r['eff']}"
-        if is_buy_now:
-            last_ts = int(buy_last.get(sig) or 0)
-            if (now_ts - last_ts) >= BUY_ZONE_REPEAT_SEC:
-                hits.append({**r, "sig": sig, "isBuyNow": True, "needPush": True, "needEmail": has_gmail})
-        else:
-            prev = seen.get(sig) or {}
-            need_p = not prev.get("pushOk")
-            need_e = has_gmail and not prev.get("emailOk")
-            if need_p or need_e:
-                hits.append({**r, "sig": sig, "isBuyNow": False, "needPush": need_p, "needEmail": need_e})
+    hits = select_hits(in_stock_rows, buy_last=buy_last, now_ts=now_ts, has_gmail=has_gmail)
 
     if test_alert:
-        if lowest:
-            hits = [{**lowest, "sig": "TEST", "isBuyNow": True, "needPush": True, "needEmail": has_gmail}]
+        if in_stock_rows:
+            hits = [{**in_stock_rows[0], "sig": "TEST", "needPush": True, "needEmail": has_gmail}]
         else:
             send_ntfy(
-                "[TEST] S26 Ultra Tracker Ping",
-                f"Test push OK at {ist_str} (parsed={len(parsed)}/15, fk_direct={fk_direct_count}/5).",
+                "[TEST] Direct Phone Tracker Ping",
+                f"Test push OK at {ist_str} (parsed={len(parsed)}, in_stock=0).",
                 priority="high",
             )
 
     if hits:
-        hits.sort(key=lambda h: h["eff"])
-        best = hits[0]
         prefix = "[TEST] " if test_alert else ""
-        title = f"{prefix}S26 Ultra: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
-        lines = []
-        for h in hits:
-            s_tag = f" [{h['seller']}]" if h["seller"] else ""
-            o_tag = f", {h['offerDesc']}" if h["offerDesc"] else ""
-            lines.append(
-                f"- {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
-                f"(Listed Rs. {fmt_inr(h['listed'])}{o_tag}) | {h['url']}"
-            )
-        body = f"{prefix}S26 Ultra 256GB Deal ({ist_str})\n\n" + "\n".join(lines)
-        prio = "urgent" if best["eff"] < 110000 else "high"
-
-        push_ok = send_ntfy(title, body, click_url=best["url"], priority=prio) if any(h["needPush"] for h in hits) else True
+        title, body = format_alert(hits, ist_str, prefix=prefix)
+        best = hits[0]
+        push_ok = send_ntfy(title, body, click_url=best["url"], priority="urgent") if any(h["needPush"] for h in hits) else True
         email_ok = send_gmail(title, body) if any(h["needEmail"] for h in hits) else True
 
-        if not test_alert:
+        if not test_alert and (push_ok or email_ok):
             for h in hits:
-                if h["isBuyNow"]:
-                    if push_ok or email_ok:
-                        buy_last[h["sig"]] = now_ts
-                else:
-                    prev = seen.get(h["sig"]) or {}
-                    seen[h["sig"]] = {
-                        "at": ist_str,
-                        "pushOk": bool(prev.get("pushOk") or push_ok),
-                        "emailOk": bool(prev.get("emailOk") or email_ok),
-                    }
+                buy_last[h["sig"]] = now_ts
 
     buy_last = {k: v for k, v in buy_last.items() if (now_ts - int(v or 0)) < 7 * 86400}
 
     new_state = {
-        "seen": seen,
+        "seen": {},
         "buyZoneLastSent": buy_last,
         "blindRuns": blind_runs,
-        "healthAlerted": health_alerted,
+        "healthAlerted": False,
     }
     if not test_alert and json.dumps(new_state, sort_keys=True) != old_state_json:
         save_state(new_state)
