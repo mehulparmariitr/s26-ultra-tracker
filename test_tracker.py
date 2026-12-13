@@ -197,6 +197,133 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertEqual(res["listed"], 146999)
         self.assertEqual(res["eff"], 146999)
 
+    def test_croma_parser_filters_256gb_standard_models_stock_and_pincode_price(self):
+        payload_s26 = {
+            "products": [
+                {
+                    "code": "321494",
+                    "name": "SAMSUNG Galaxy S26 Ultra 5G (12GB RAM, 256GB, Black)",
+                    "price": {"value": 139999.0},
+                    "pincodePrice": {"value": 139999.0},
+                    "url": "/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-black-/p/321494",
+                    "stockFlag": ["SA-A182"],
+                    "demoFlag": False,
+                    "approvalStatus": "approved",
+                },
+                {
+                    "code": "321499",
+                    "name": "SAMSUNG Galaxy S26 Ultra 5G (12GB RAM, 512GB, Black)",
+                    "price": {"value": 159999.0},
+                    "url": "/samsung-galaxy-s26-ultra-5g-512gb/p/321499",
+                    "stockFlag": ["SA-A182"],
+                    "demoFlag": False,
+                },
+                {
+                    "code": "321495",
+                    "name": "SAMSUNG Galaxy S26 Ultra 5G (12GB RAM, 256GB, White)",
+                    "price": {"value": 105000.0},
+                    "url": "/samsung-galaxy-s26-ultra-5g-256gb-white/p/321495",
+                    "stockFlag": [],
+                    "demoFlag": False,
+                },
+                {
+                    "code": "321496",
+                    "name": "SAMSUNG Galaxy S26 Ultra 5G (12GB RAM, 256GB, Sky Blue)",
+                    "price": {"value": 99000.0},
+                    "url": "/demo/p/321496",
+                    "stockFlag": ["SA-A182"],
+                    "demoFlag": True,
+                },
+            ]
+        }
+        rows = tracker.parse_croma_search(payload_s26, "S26 Ultra")
+        self.assertEqual(len(rows), 2)
+        black = next(r for r in rows if r["pid"] == "321494")
+        white = next(r for r in rows if r["pid"] == "321495")
+        self.assertTrue(black["inStock"])
+        self.assertEqual(black["color"], "Black")
+        self.assertEqual(black["eff"], 139999)
+        self.assertEqual(black["url"], "https://www.croma.com/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-black-/p/321494")
+        self.assertFalse(white["inStock"])
+
+        payload_fold = {
+            "products": [
+                {
+                    "code": "325177",
+                    "name": "SAMSUNG Galaxy Z Fold8 5G (12GB RAM, 256GB, Graphite)",
+                    "price": {"value": 179999.0},
+                    "url": "/samsung-galaxy-z-fold8-5g-12gb-ram-256gb-graphite-/p/325177",
+                    "stockFlag": ["SA-A182"],
+                    "demoFlag": False,
+                },
+                {
+                    "code": "325150",
+                    "name": "SAMSUNG Galaxy Z Fold8 Ultra 5G (12GB RAM, 256GB, White)",
+                    "price": {"value": 199999.0},
+                    "url": "/samsung-galaxy-z-fold8-ultra/p/325150",
+                    "stockFlag": ["SA-A182"],
+                    "demoFlag": False,
+                },
+            ]
+        }
+        fold_rows = tracker.parse_croma_search(payload_fold, "Z Fold8")
+        self.assertEqual(len(fold_rows), 1)
+        self.assertEqual(fold_rows[0]["color"], "Graphite")
+        self.assertEqual(fold_rows[0]["eff"], 179999)
+
+    def test_fynd_catalog_parser_works_for_reliance_digital_and_jiomart(self):
+        payload = {
+            "items": [
+                {
+                    "uid": 10321901,
+                    "name": "Samsung Galaxy Z Fold8 5G 256 GB, 12 GB RAM, Graphite, Mobile Phone",
+                    "sellable": True,
+                    "slug": "samsung-galaxy-z-fold8-5g-256-gb-12-gb-ram-graphite-mobile-phone-mrxfuy-10321901",
+                    "price": {"effective": {"min": 179999, "max": 179999}, "marked": {"min": 204999}},
+                },
+                {
+                    "uid": 10321813,
+                    "name": "Samsung Galaxy Z Fold 8 Ultra 5G 256 GB, 12 GB RAM, Violet Shadow, Mobile Phone",
+                    "sellable": True,
+                    "slug": "fold-8-ultra",
+                    "price": {"effective": {"min": 199999, "max": 199999}},
+                },
+                {
+                    "uid": 10321902,
+                    "name": "Samsung Galaxy Z Fold8 5G 256 GB, 12 GB RAM, Cream, Mobile Phone",
+                    "sellable": False,
+                    "slug": "fold-8-cream-oos",
+                    "price": {"effective": {"min": 140000, "max": 140000}},
+                },
+            ]
+        }
+        rd_rows = tracker.parse_fynd_catalog(payload, "Z Fold8", "Reliance Digital", "https://www.reliancedigital.in/product/")
+        self.assertEqual(len(rd_rows), 2)
+        g = next(r for r in rd_rows if r["pid"] == "10321901")
+        c = next(r for r in rd_rows if r["pid"] == "10321902")
+        self.assertTrue(g["inStock"])
+        self.assertEqual(g["color"], "Graphite")
+        self.assertEqual(g["eff"], 179999)
+        self.assertEqual(g["url"], "https://www.reliancedigital.in/product/samsung-galaxy-z-fold8-5g-256-gb-12-gb-ram-graphite-mobile-phone-mrxfuy-10321901")
+        self.assertFalse(c["inStock"])
+
+        jm_payload = {
+            "items": [
+                {
+                    "uid": 73992501,
+                    "name": "Samsung Galaxy S26 Ultra 5G 256 GB, 12 GB RAM with Built-in Privacy Display, Black, Mobile Phone",
+                    "sellable": True,
+                    "slug": "s26u-black-73992501",
+                    "price": {"effective": {"min": 154999, "max": 154999}},
+                }
+            ]
+        }
+        jm_rows = tracker.parse_fynd_catalog(jm_payload, "S26 Ultra", "JioMart", "https://www.jiomart.com/product/")
+        self.assertEqual(len(jm_rows), 1)
+        self.assertEqual(jm_rows[0]["site"], "JioMart")
+        self.assertEqual(jm_rows[0]["color"], "Black")
+        self.assertEqual(jm_rows[0]["eff"], 154999)
+
     def test_alert_selection_and_formatting_includes_model_store_color_and_url(self):
         rows = [
             {

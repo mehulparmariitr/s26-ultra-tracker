@@ -3,7 +3,8 @@
   - Samsung Galaxy S26 Ultra 5G (12GB/256GB): strictly effective < Rs. 1,10,000
   - Samsung Galaxy Z Fold8 5G (12GB/256GB, standard): strictly effective < Rs. 1,45,000
 
-Checks official retailer websites directly (Flipkart, Amazon.in, Samsung.com India, Vijay Sales).
+Checks 7 official retailer websites directly:
+  Flipkart, Amazon.in, Samsung.com India, Vijay Sales, Croma, Reliance Digital, JioMart.
 No third-party price aggregators. Sends iPhone push (ntfy.sh) + personal Gmail SMTP on deal hits.
 Health checks are silent (stdout logs only).
 """
@@ -15,6 +16,7 @@ import re
 import smtplib
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -75,10 +77,21 @@ SAMSUNG_PAGES = [
     {"model": "Z Fold8", "skuPrefix": "SM-F971", "url": "https://www.samsung.com/in/smartphones/galaxy-z-fold8/buy/"},
 ]
 
-UNAVAILABLE_RETAILERS = [
-    "Croma (HTTP 403 direct)",
-    "Reliance Digital (HTTP 403 direct)",
-    "JioMart (client-rendered price, API HTTP 404/403)",
+PINCODE = "384001"
+
+CROMA_QUERIES = [
+    {"model": "S26 Ultra", "query": "Samsung Galaxy S26 Ultra 256GB"},
+    {"model": "Z Fold8", "query": "SM-F971"},
+]
+
+RELIANCE_QUERIES = [
+    {"model": "S26 Ultra", "query": "Samsung Galaxy S26 Ultra 256GB"},
+    {"model": "Z Fold8", "query": "Samsung Galaxy Z Fold8 256GB"},
+]
+
+JIOMART_QUERIES = [
+    {"model": "S26 Ultra", "query": "Samsung Galaxy S26 Ultra 256 GB"},
+    {"model": "Z Fold8", "query": "Samsung Galaxy Z Fold8 256 GB"},
 ]
 
 STATE_FILE = "state.json"
@@ -456,6 +469,215 @@ def parse_vijaysales_html(html: str, model: str) -> dict:
     return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_product_ld"}
 
 
+def parse_croma_search(payload: dict, model: str) -> list:
+    lo, hi = PRICE_BOUNDS[model]
+    rows = []
+    seen = set()
+    for p in (payload.get("products") or []):
+        if not isinstance(p, dict) or p.get("demoFlag"):
+            continue
+        code = str(p.get("code") or "").strip()
+        name = re.sub(r"\s+", " ", str(p.get("name") or "")).strip()
+        if not code or code in seen or not matches_model_256(model, name):
+            continue
+        pin_p = p.get("pincodePrice") or {}
+        base_p = p.get("price") or {}
+        raw_val = pin_p.get("value") if isinstance(pin_p, dict) and pin_p.get("value") else (
+            base_p.get("value") if isinstance(base_p, dict) else 0
+        )
+        try:
+            listed = int(round(float(raw_val or 0)))
+        except Exception:
+            listed = 0
+        if not (lo <= listed <= hi):
+            continue
+        stock_flag = p.get("stockFlag")
+        in_stock = bool(stock_flag) if isinstance(stock_flag, list) else bool(stock_flag)
+        paren_m = re.search(r"\(([^)]+)\)", name)
+        color = paren_m.group(1).split(",")[-1].strip() if paren_m else code
+        url_path = str(p.get("url") or "").strip()
+        url = f"https://www.croma.com{url_path}" if url_path.startswith("/") else (url_path or f"https://www.croma.com/p/{code}")
+        seen.add(code)
+        rows.append({
+            "model": model,
+            "site": "Croma",
+            "color": color,
+            "pid": code,
+            "url": url,
+            "key": f"Croma:{code}",
+            "inStock": in_stock,
+            "listed": listed,
+            "seller": "Croma",
+            "totalDisc": 0,
+            "offerDesc": "",
+            "eff": listed,
+        })
+    return rows
+
+
+def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: str) -> list:
+    lo, hi = PRICE_BOUNDS[model]
+    items = payload.get("items") or (payload.get("data") or {}).get("items") or []
+    rows = []
+    seen = set()
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        uid = str(it.get("uid") or "").strip()
+        name = re.sub(r"\s+", " ", str(it.get("name") or "")).strip()
+        if not uid or uid in seen or not matches_model_256(model, name):
+            continue
+        price_obj = it.get("price") or {}
+        eff_obj = price_obj.get("effective") if isinstance(price_obj, dict) else {}
+        raw_val = eff_obj.get("min") or eff_obj.get("max") if isinstance(eff_obj, dict) else 0
+        try:
+            listed = int(round(float(raw_val or 0)))
+        except Exception:
+            listed = 0
+        if not (lo <= listed <= hi):
+            continue
+        in_stock = bool(it.get("sellable"))
+        parts = [seg.strip() for seg in name.split(",") if seg.strip()]
+        if len(parts) >= 2 and re.search(r"mobile\s+phone", parts[-1], re.I):
+            color = parts[-2]
+        else:
+            color = parts[-1] if parts else uid
+        slug = str(it.get("slug") or "").strip().lstrip("/")
+        url = f"{product_base_url}{slug}" if slug else product_base_url
+        seen.add(uid)
+        rows.append({
+            "model": model,
+            "site": site,
+            "color": color,
+            "pid": uid,
+            "url": url,
+            "key": f"{site}:{uid}",
+            "inStock": in_stock,
+            "listed": listed,
+            "seller": site,
+            "totalDisc": 0,
+            "offerDesc": "",
+            "eff": listed,
+        })
+    return rows
+
+
+def check_croma_queries(queries: list) -> list:
+    if not queries or cffi_requests is None:
+        if queries and cffi_requests is None:
+            print("  [MISS] Croma: curl_cffi not installed")
+        return []
+    out = []
+    sess = cffi_requests.Session(impersonate="chrome")
+    hdrs = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Origin": "https://www.croma.com",
+        "Referer": "https://www.croma.com/",
+    }
+    try:
+        for cfg in queries:
+            q = urllib.parse.quote(cfg["query"])
+            url = f"https://api.croma.com/searchservices/v1/search?currentPage=0&query={q}:relevance&fields=FULL&channel=WEB&channelCode={PINCODE}"
+            try:
+                r = sess.get(url, headers=hdrs, timeout=16)
+                if r.status_code != 200:
+                    print(f"  [MISS] {cfg['model']} | Croma: http={r.status_code}")
+                    continue
+                rows = parse_croma_search(r.json(), cfg["model"])
+                if not rows:
+                    print(f"  [MISS] {cfg['model']} | Croma: 0 matching 256GB items")
+                out.extend(rows)
+            except Exception as e:
+                print(f"  [MISS] {cfg['model']} | Croma: {str(e)[:60]}")
+    finally:
+        try:
+            sess.close()
+        except Exception:
+            pass
+    return out
+
+
+def check_reliance_queries(queries: list) -> list:
+    if not queries or cffi_requests is None:
+        if queries and cffi_requests is None:
+            print("  [MISS] Reliance Digital: curl_cffi not installed")
+        return []
+    out = []
+    sess = cffi_requests.Session(impersonate="chrome")
+    hdrs = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Referer": "https://www.reliancedigital.in/",
+    }
+    try:
+        for cfg in queries:
+            q = urllib.parse.quote(cfg["query"])
+            url = f"https://www.reliancedigital.in/ext/raven-api/catalog/v1.0/products?q={q}&page_size=20"
+            try:
+                r = sess.get(url, headers=hdrs, timeout=16)
+                if r.status_code != 200:
+                    print(f"  [MISS] {cfg['model']} | Reliance Digital: http={r.status_code}")
+                    continue
+                rows = parse_fynd_catalog(r.json(), cfg["model"], "Reliance Digital", "https://www.reliancedigital.in/product/")
+                if not rows:
+                    print(f"  [MISS] {cfg['model']} | Reliance Digital: 0 matching 256GB items")
+                out.extend(rows)
+            except Exception as e:
+                print(f"  [MISS] {cfg['model']} | Reliance Digital: {str(e)[:60]}")
+    finally:
+        try:
+            sess.close()
+        except Exception:
+            pass
+    return out
+
+
+def check_jiomart_queries(queries: list) -> list:
+    if not queries:
+        return []
+    out = []
+    loc_hdr = json.dumps({"pincode": PINCODE, "country_iso_code": "IN", "city": "Mehsana", "state": "Gujarat"}, separators=(",", ":"))
+    hdrs = {
+        "User-Agent": UA,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Origin": "https://www.jiomart.com",
+        "Referer": "https://www.jiomart.com/",
+        "x-location-detail": loc_hdr,
+    }
+    sess = cffi_requests.Session(impersonate="chrome") if cffi_requests is not None else None
+    try:
+        for cfg in queries:
+            q = urllib.parse.quote(cfg["query"])
+            url = f"https://www.jiomart.com/service/application/catalog/v1.0/products/?q={q}&page_size=20"
+            try:
+                if sess is not None:
+                    r = sess.get(url, headers={k: v for k, v in hdrs.items() if k != "User-Agent"}, timeout=16)
+                    code, payload = r.status_code, (r.json() if r.status_code == 200 else None)
+                else:
+                    req = urllib.request.Request(url, headers=hdrs)
+                    with urllib.request.urlopen(req, timeout=16) as resp:
+                        code = resp.status
+                        payload = json.loads(resp.read().decode("utf-8")) if code == 200 else None
+                if code != 200 or not isinstance(payload, dict):
+                    print(f"  [MISS] {cfg['model']} | JioMart: http={code}")
+                    continue
+                rows = parse_fynd_catalog(payload, cfg["model"], "JioMart", "https://www.jiomart.com/product/")
+                if not rows:
+                    print(f"  [MISS] {cfg['model']} | JioMart: 0 matching 256GB items")
+                out.extend(rows)
+            except Exception as e:
+                print(f"  [MISS] {cfg['model']} | JioMart: {str(e)[:60]}")
+    finally:
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
+    return out
+
+
 def check_direct_item(it: dict, amz_cookie_jar: str = ""):
     site = it["site"]
     attempts = 2 if site in ("Flipkart", "Amazon.in") else 1
@@ -690,24 +912,40 @@ def save_state(st: dict) -> None:
         f.write("\n")
 
 
+def collect_all_rows() -> list:
+    non_amz_items = [it for it in DIRECT_ITEMS if it["site"] != "Amazon.in"]
+    amz_items = [it for it in DIRECT_ITEMS if it["site"] == "Amazon.in"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        item_futs = [ex.submit(check_direct_item, it) for it in non_amz_items]
+        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
+        amz_fut = ex.submit(check_amazon_items, amz_items)
+        croma_fut = ex.submit(check_croma_queries, CROMA_QUERIES)
+        rd_fut = ex.submit(check_reliance_queries, RELIANCE_QUERIES)
+        jm_fut = ex.submit(check_jiomart_queries, JIOMART_QUERIES)
+
+        parsed = [f.result() for f in item_futs if f.result()]
+        for sf in sam_futs:
+            parsed.extend(sf.result())
+        for extra_fut in (amz_fut, croma_fut, rd_fut, jm_fut):
+            parsed.extend(extra_fut.result())
+
+    # Deduplicate by key in case a search query overlaps
+    dedup = {}
+    for r in parsed:
+        dedup[r["key"]] = r
+    return list(dedup.values())
+
+
 def main() -> None:
     now_ts = int(time.time())
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     ist_str = now_dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
     test_alert = os.environ.get("TEST_ALERT", "").lower() == "true"
     dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
+    json_mode = ("--json" in sys.argv) or (os.environ.get("JSON_OUTPUT", "").lower() == "true")
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    non_amz_items = [it for it in DIRECT_ITEMS if it["site"] != "Amazon.in"]
-    amz_items = [it for it in DIRECT_ITEMS if it["site"] == "Amazon.in"]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        item_futs = [ex.submit(check_direct_item, it) for it in non_amz_items]
-        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
-        amz_fut = ex.submit(check_amazon_items, amz_items)
-        parsed = [f.result() for f in item_futs if f.result()]
-        for sf in sam_futs:
-            parsed.extend(sf.result())
-        parsed.extend(amz_fut.result())
+    parsed = collect_all_rows()
 
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
@@ -715,17 +953,44 @@ def main() -> None:
     vs_ok = sum(1 for r in parsed if r["site"] == "Vijay Sales")
     amz_parsed = sum(1 for r in parsed if r["site"] == "Amazon.in")
     amz_ok = sum(1 for r in parsed if r["site"] == "Amazon.in" and r["inStock"])
+    croma_ok = sum(1 for r in parsed if r["site"] == "Croma")
+    rd_ok = sum(1 for r in parsed if r["site"] == "Reliance Digital")
+    jm_ok = sum(1 for r in parsed if r["site"] == "JioMart")
+
+    if json_mode:
+        hits_now = [r for r in in_stock_rows if meets_threshold(r["model"], r["eff"])]
+        lowest_s26 = next((r for r in in_stock_rows if r["model"] == "S26 Ultra"), None)
+        lowest_fold = next((r for r in in_stock_rows if r["model"] == "Z Fold8"), None)
+        print(json.dumps({
+            "ist": ist_str,
+            "parsedCount": len(parsed),
+            "inStockCount": len(in_stock_rows),
+            "counts": {
+                "Flipkart": fk_ok,
+                "Samsung.com": sam_ok,
+                "Vijay Sales": vs_ok,
+                "Amazon.in": amz_parsed,
+                "AmazonInStock": amz_ok,
+                "Croma": croma_ok,
+                "Reliance Digital": rd_ok,
+                "JioMart": jm_ok,
+            },
+            "lowestS26": lowest_s26,
+            "lowestFold8": lowest_fold,
+            "hits": hits_now,
+        }))
+        return
 
     print(
         f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
-        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/7 Amazon={amz_parsed}/5[in_stock={amz_ok}])"
+        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/7 Amazon={amz_parsed}/5[in_stock={amz_ok}] "
+        f"Croma={croma_ok} Reliance={rd_ok} JioMart={jm_ok})"
     )
-    print(f"  Skipped direct-blocked retailers: {', '.join(UNAVAILABLE_RETAILERS)}")
 
     for model in ("S26 Ultra", "Z Fold8"):
         m_rows = [r for r in in_stock_rows if r["model"] == model]
         print(f"  [{model} < Rs. {fmt_inr(THRESHOLDS[model])}] in_stock={len(m_rows)}")
-        for r in m_rows[:5]:
+        for r in m_rows[:6]:
             s_tag = f" [{r['seller']}]" if r.get("seller") else ""
             o_tag = f", {r['offerDesc']}" if r.get("offerDesc") else ""
             print(f"    {r['site']} {r['color']}{s_tag}: Rs. {fmt_inr(r['eff'])} eff (Listed Rs. {fmt_inr(r['listed'])}{o_tag})")
