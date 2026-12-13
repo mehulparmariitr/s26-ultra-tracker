@@ -85,7 +85,7 @@ CROMA_QUERIES = [
 ]
 
 RELIANCE_QUERIES = [
-    {"model": "S26 Ultra", "query": "Samsung Galaxy S26 Ultra 256GB"},
+    {"model": "S26 Ultra", "query": "Samsung Galaxy S26 Ultra"},
     {"model": "Z Fold8", "query": "Samsung Galaxy Z Fold8 256GB"},
 ]
 
