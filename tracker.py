@@ -648,12 +648,23 @@ def check_jiomart_queries(queries: list) -> list:
     }
     sess = cffi_requests.Session(impersonate="chrome") if cffi_requests is not None else None
     try:
+        if sess is not None:
+            try:
+                sess.get("https://www.jiomart.com/", headers={"Accept-Language": "en-IN,en;q=0.9"}, timeout=15)
+            except Exception:
+                pass
         for cfg in queries:
             q = urllib.parse.quote(cfg["query"])
             url = f"https://www.jiomart.com/service/application/catalog/v1.0/products/?q={q}&page_size=20"
             try:
                 if sess is not None:
-                    r = sess.get(url, headers={k: v for k, v in hdrs.items() if k != "User-Agent"}, timeout=16)
+                    cffi_hdrs = {
+                        **{k: v for k, v in hdrs.items() if k != "User-Agent"},
+                        "Sec-Fetch-Dest": "empty",
+                        "Sec-Fetch-Mode": "cors",
+                        "Sec-Fetch-Site": "same-origin",
+                    }
+                    r = sess.get(url, headers=cffi_hdrs, timeout=16)
                     code, payload = r.status_code, (r.json() if r.status_code == 200 else None)
                 else:
                     req = urllib.request.Request(url, headers=hdrs)
