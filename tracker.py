@@ -838,6 +838,17 @@ def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> lis
     return hits
 
 
+def pick_test_rows(rows: list) -> list:
+    best = {}
+    for r in rows:
+        if not r.get("inStock"):
+            continue
+        cur = best.get(r["site"])
+        if cur is None or r["eff"] < cur["eff"]:
+            best[r["site"]] = r
+    return [best[s] for s in sorted(best)]
+
+
 def format_alert(hits: list, ist_str: str, prefix: str = ""):
     best = hits[0]
     models = sorted({h["model"] for h in hits})
@@ -1022,8 +1033,9 @@ def main() -> None:
     hits = select_hits(in_stock_rows, buy_last=buy_last, now_ts=now_ts, has_gmail=has_gmail)
 
     if test_alert:
-        if in_stock_rows:
-            hits = [{**in_stock_rows[0], "sig": "TEST", "needPush": True, "needEmail": has_gmail}]
+        test_rows = pick_test_rows(in_stock_rows)
+        if test_rows:
+            hits = [{**r, "sig": "TEST", "needPush": True, "needEmail": has_gmail} for r in test_rows]
         else:
             send_ntfy(
                 "[TEST] Direct Phone Tracker Ping",
@@ -1034,6 +1046,8 @@ def main() -> None:
     if hits:
         prefix = "[TEST] " if test_alert else ""
         title, body = format_alert(hits, ist_str, prefix=prefix)
+        if test_alert:
+            title = f"[TEST] Alert check: {len(hits)} retailers"
         best = hits[0]
         push_ok = send_ntfy(title, body, click_url=best["url"], priority="urgent") if any(h["needPush"] for h in hits) else True
         email_ok = send_gmail(title, body) if any(h["needEmail"] for h in hits) else True

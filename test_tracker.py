@@ -324,6 +324,18 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertEqual(jm_rows[0]["color"], "Black")
         self.assertEqual(jm_rows[0]["eff"], 154999)
 
+    def test_pick_test_rows_returns_cheapest_in_stock_row_for_each_site(self):
+        rows = [
+            {"site": "Flipkart", "inStock": True, "eff": 135999, "model": "S26 Ultra"},
+            {"site": "Flipkart", "inStock": True, "eff": 120999, "model": "S26 Ultra"},
+            {"site": "Flipkart", "inStock": False, "eff": 100000, "model": "S26 Ultra"},
+            {"site": "Croma", "inStock": True, "eff": 139999, "model": "S26 Ultra"},
+            {"site": "Amazon.in", "inStock": False, "eff": 0, "model": "S26 Ultra"},
+        ]
+        picked = tracker.pick_test_rows(rows)
+        self.assertEqual([r["site"] for r in picked], ["Croma", "Flipkart"])
+        self.assertEqual(next(r for r in picked if r["site"] == "Flipkart")["eff"], 120999)
+
     def test_alert_selection_and_formatting_includes_model_store_color_and_url(self):
         rows = [
             {
