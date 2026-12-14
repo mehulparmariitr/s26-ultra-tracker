@@ -12,9 +12,9 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertNotIn("bitbns", src.lower())
 
     def test_strict_thresholds_both_models(self):
-        self.assertTrue(tracker.meets_threshold("S26 Ultra", 109999))
-        self.assertFalse(tracker.meets_threshold("S26 Ultra", 110000))
-        self.assertFalse(tracker.meets_threshold("S26 Ultra", 110001))
+        self.assertTrue(tracker.meets_threshold("S26 Ultra", 119999))
+        self.assertFalse(tracker.meets_threshold("S26 Ultra", 120000))
+        self.assertFalse(tracker.meets_threshold("S26 Ultra", 120001))
 
         self.assertTrue(tracker.meets_threshold("Z Fold8", 144999))
         self.assertFalse(tracker.meets_threshold("Z Fold8", 145000))

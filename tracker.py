@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """24/7 direct retailer price tracker (India) for:
-  - Samsung Galaxy S26 Ultra 5G (12GB/256GB): strictly effective < Rs. 1,10,000
+  - Samsung Galaxy S26 Ultra 5G (12GB/256GB): strictly effective < Rs. 1,20,000
   - Samsung Galaxy Z Fold8 5G (12GB/256GB, standard): strictly effective < Rs. 1,45,000
 
 Checks 7 official retailer websites directly:
@@ -34,7 +34,7 @@ UA = (
 )
 
 THRESHOLDS = {
-    "S26 Ultra": 110000,
+    "S26 Ultra": 120000,
     "Z Fold8": 145000,
 }
 
