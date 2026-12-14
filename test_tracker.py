@@ -336,6 +336,19 @@ class TestDirectTrackerRules(unittest.TestCase):
         self.assertEqual([r["site"] for r in picked], ["Croma", "Flipkart"])
         self.assertEqual(next(r for r in picked if r["site"] == "Flipkart")["eff"], 120999)
 
+    def test_missing_test_sites_reports_required_retailers_without_in_stock_rows(self):
+        rows = [
+            {"site": "Flipkart", "inStock": True},
+            {"site": "Croma", "inStock": False},
+            {"site": "Vijay Sales", "inStock": True},
+        ]
+        missing = tracker.missing_test_sites(rows)
+        self.assertIn("Croma", missing)
+        self.assertIn("Samsung.com", missing)
+        self.assertNotIn("Flipkart", missing)
+        self.assertNotIn("Vijay Sales", missing)
+        self.assertNotIn("JioMart", missing)
+
     def test_alert_selection_and_formatting_includes_model_store_color_and_url(self):
         rows = [
             {

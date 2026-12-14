@@ -838,6 +838,14 @@ def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> lis
     return hits
 
 
+TEST_REQUIRED_SITES = ("Flipkart", "Samsung.com", "Vijay Sales", "Amazon.in", "Croma", "Reliance Digital")
+
+
+def missing_test_sites(rows: list) -> list:
+    present = {r["site"] for r in rows if r.get("inStock")}
+    return [s for s in TEST_REQUIRED_SITES if s not in present]
+
+
 def pick_test_rows(rows: list) -> list:
     best = {}
     for r in rows:
@@ -968,6 +976,13 @@ def main() -> None:
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
     parsed = collect_all_rows()
+    if test_alert:
+        for _ in range(3):
+            if not missing_test_sites(parsed):
+                break
+            print(f"  [TEST] retrying, missing sites: {', '.join(missing_test_sites(parsed))}")
+            time.sleep(20)
+            parsed = collect_all_rows()
 
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
@@ -1035,6 +1050,7 @@ def main() -> None:
     if test_alert:
         test_rows = pick_test_rows(in_stock_rows)
         if test_rows:
+            print(f"  [TEST] alert covers sites: {', '.join(r['site'] for r in test_rows)}")
             hits = [{**r, "sig": "TEST", "needPush": True, "needEmail": has_gmail} for r in test_rows]
         else:
             send_ntfy(
