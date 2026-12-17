@@ -585,6 +585,22 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
     return rows
 
 
+def retry_get(get, url, **kwargs):
+    try:
+        response = get(url, **kwargs)
+    except Exception:
+        delay = 1
+    else:
+        if response.status_code != 429 and response.status_code < 500:
+            return response
+        retry = response.headers.get('Retry-After', '2')
+        if not retry.isdigit() or int(retry) > 5:
+            return response
+        delay = int(retry)
+    time.sleep(delay)
+    return get(url, **kwargs)
+
+
 def check_croma_queries(queries: list) -> list:
     if not queries or cffi_requests is None:
         if queries and cffi_requests is None:
@@ -603,7 +619,7 @@ def check_croma_queries(queries: list) -> list:
             q = urllib.parse.quote(cfg["query"])
             url = f"https://api.croma.com/searchservices/v1/search?currentPage=0&query={q}:relevance&fields=FULL&channel=WEB&channelCode={PINCODE}"
             try:
-                r = sess.get(url, headers=hdrs, timeout=16)
+                r = retry_get(sess.get, url, headers=hdrs, timeout=9)
                 if r.status_code != 200:
                     print(f"  [MISS] {cfg['model']} | Croma: http={r.status_code}")
                     continue
@@ -638,7 +654,7 @@ def check_reliance_queries(queries: list) -> list:
             q = urllib.parse.quote(cfg["query"])
             url = f"https://www.reliancedigital.in/ext/raven-api/catalog/v1.0/products?q={q}&page_size=20"
             try:
-                r = sess.get(url, headers=hdrs, timeout=16)
+                r = retry_get(sess.get, url, headers=hdrs, timeout=9)
                 if r.status_code != 200:
                     print(f"  [MISS] {cfg['model']} | Reliance Digital: http={r.status_code}")
                     continue
@@ -687,7 +703,7 @@ def check_jiomart_queries(queries: list) -> list:
                         "Sec-Fetch-Mode": "cors",
                         "Sec-Fetch-Site": "same-origin",
                     }
-                    r = sess.get(url, headers=cffi_hdrs, timeout=16)
+                    r = retry_get(sess.get, url, headers=cffi_hdrs, timeout=9)
                     code, payload = r.status_code, (r.json() if r.status_code == 200 else None)
                 else:
                     req = urllib.request.Request(url, headers=hdrs)
@@ -762,7 +778,7 @@ def direct_result(item, parsed, html):
 def apply_offers(row, html):
     from offers import enrich
     base = dict(row, eff=row['listed'], totalDisc=0, payable=row['listed'], cashback=0,
-                offerDesc='', offers=[], offerStatus='unavailable' if not row['inStock'] else 'unverified')
+                offerDesc='', offers=[], offerStatus='unavailable' if not row['inStock'] else 'incomplete')
     if html and row['inStock']:
         try:
             return enrich(dict(base), html)
@@ -821,6 +837,9 @@ def check_amazon_items(items: list) -> list:
                 parsed = parse_amazon_html(html, it["model"], True)
                 if parsed["ok"]:
                     row = direct_result(it, parsed, html)
+                    if not row:
+                        last_diag = 'redirected variant'
+                        continue
                     break
                 last_diag = parsed.get("diag", "parse_fail")
             if row:
@@ -843,6 +862,9 @@ def check_amazon_items(items: list) -> list:
 
 def check_samsung_page(cfg: dict) -> list:
     code, html, err = curl_get(cfg["url"], timeout=16)
+    if code in (0, 429) or code >= 500:
+        time.sleep(2)
+        code, html, err = curl_get(cfg['url'], timeout=12)
     if code != 200 or not html:
         print(f"  [MISS] {cfg['model']} | Samsung.com: http={code} {err}".strip())
         return []
@@ -897,6 +919,8 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
     for h in hits:
         s_tag = f" [{h['seller']}]" if h.get("seller") else ""
         o_tag = f", {h['offerDesc']}" if h.get("offerDesc") else ""
+        if h.get('offerStatus') and h['offerStatus'] != 'verified':
+            o_tag += f", estimate: offers {h['offerStatus']}"
         lines.append(
             f"- {h['model']} {h.get('storage','')} | {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
             f"(pay Rs. {fmt_inr(h.get('payable', h['eff']))}, cashback Rs. {fmt_inr(h.get('cashback', 0))}) "
@@ -995,27 +1019,26 @@ def catalogue_offers(row):
     if not row['inStock']:
         return dict(apply_offers(row, ''), offerStatus='unpriced' if not row['listed'] else 'unavailable')
     host = urllib.parse.urlsplit(row['url']).hostname
+    if cffi_requests is None:
+        return apply_offers(row, '')
     status = 'unparsed'
-    for _ in range(2):
-        try:
-            resp = cffi_requests.get(row['url'], impersonate='chrome', timeout=9)
-            if resp.status_code != 200:
-                status = 'http-' + str(resp.status_code)
-                if resp.status_code in (403, 404, 429):
-                    break
-                continue
-            html = resp.text
-            if urllib.parse.urlsplit(resp.url).hostname != host or not same_product(row, html):
-                break
+    try:
+        resp = retry_get(cffi_requests.get, row['url'], impersonate='chrome', timeout=9)
+        html = resp.text
+        if resp.status_code in (403, 429) or re.search(r'<title>[^<]*(Robot Check|Access Denied|Just a moment)',html,re.I):
+            status = 'blocked'
+        elif resp.status_code == 200 and urllib.parse.urlsplit(resp.url).hostname == host and same_product(row, html):
             return apply_offers(row, html)
-        except Exception as exc:
-            status = type(exc).__name__
+    except Exception as exc:
+        print('[MISS]',row['key'],type(exc).__name__)
+        status = 'incomplete'
     return dict(apply_offers(row, ''), offerStatus=status)
 
 
 def same_product(row, html):
     if row['site'] == 'Samsung.com':
-        return f'"presetModel":"{row["pid"]}"' in html
+        preset = re.search(r'"presetModel"\s*:\s*"([^"]+)"', html)
+        return bool(preset and preset[1].removesuffix('INS') == row['pid'].removesuffix('INS'))
     title = re.search(r'<title[^>]*>([^<]+)</title>', html, re.I)
     return bool(title and row['pid'] in html and matches_variant(row['model'], title[1])
                 and storage_of(title[1]) == row['storage'])
@@ -1075,7 +1098,9 @@ def collect_all_rows() -> list:
             print('[MISS] discovery', type(exc).__name__)
             items = DIRECT_ITEMS
         retained = remember_listings(load_state().get('listings', []), local_listings())
-        known = {(i['site'], i['pid']): i for i in [*retained, *DIRECT_ITEMS, *items] if retailer_url(i)}
+        known = {(i['site'], i['pid']): i for i in [*items, *retained] if retailer_url(i)}
+        for seed in DIRECT_ITEMS:
+            known[seed['site'],seed['pid']] = dict(seed, storage='256GB')
         amazon = [i for i in known.values() if i['site'] == 'Amazon.in']
         direct = [pool.submit(check_amazon_items, amazon[n::3]) for n in range(3)]
         direct.extend(pool.submit(check_direct_item, it) for it in known.values() if it['site'] != 'Amazon.in')
@@ -1121,6 +1146,7 @@ def main() -> None:
             if r['inStock'] and r['eff'] > 0:
                 lowest.setdefault(r['model'], [r['site'],r['color'],r['storage'],r['eff']])
         index, missing = coverage_index(local_cache().get('index', {}), parsed)
+        missing = sorted(set(missing) | {i['site']+':'+i['pid'] for i in DIRECT_ITEMS} - index.keys())
         path = os.environ.get('LOCAL_LISTINGS')
         if path and not dry_run:
             try:
@@ -1134,6 +1160,7 @@ def main() -> None:
                           'missingSites': sorted(set(TEST_REQUIRED_SITES + ('JioMart',)) - {r['site'] for r in parsed}),
                           'coverage': collections.Counter(':'.join((r['site'],r['model'],r['storage'])) for r in parsed),
                           'offers': collections.Counter(r['offerStatus'] for r in parsed),
+                          'signatures': [h['sig'] for h in hits],
                           'title': title, 'body': body}, ensure_ascii=False))
         return
     if test_alert:

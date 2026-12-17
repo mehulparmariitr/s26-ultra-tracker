@@ -9,6 +9,15 @@ import tracker
 
 
 class TestDirectTrackerRules(unittest.TestCase):
+    def test_selected_samsung_india_suffix(self):
+        r = dict(site='Samsung.com',pid='SM-F971BZKD')
+        self.assertTrue(tracker.same_product(r,'"presetModel": "SM-F971BZKDINS"'))
+        self.assertFalse(tracker.same_product(r,'"presetModel":"SM-F971BZKG"'))
+
+    def test_transient_catalogue_retry(self):
+        with patch.object(tracker.time,'sleep'):
+            get = unittest.mock.Mock(side_effect=[unittest.mock.Mock(status_code=429,headers={}),unittest.mock.Mock(status_code=200)])
+            self.assertEqual(tracker.retry_get(get,'test').status_code,200)
     def test_missing_variants_are_visible_without_using_old_prices(self):
         old = [{'key':'Croma:1', 'model':'S26 Ultra','storage':'512GB','color':'Black','listed':110000}]
         index, missing = tracker.coverage_index({},old)
@@ -70,6 +79,7 @@ class TestDirectTrackerRules(unittest.TestCase):
         result = json.loads(out.getvalue())
         self.assertEqual(result['lowest']['S26 Ultra'], ['Flipkart', 'White', '512GB', 119999])
         self.assertIn('512GB', result['body'])
+        self.assertEqual(result['signatures'], ['Flipkart:abc|123999|119999'])
         self.assertIn('cashback Rs. 4,000', result['body'])
         self.assertIn('Amazon.in',result.get('missingSites',[]))
         self.assertEqual(result['coverage']['Flipkart:S26 Ultra:512GB'], 1)

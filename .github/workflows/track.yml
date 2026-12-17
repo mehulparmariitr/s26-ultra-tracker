@@ -28,7 +28,7 @@ concurrency:
 jobs:
   track:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.test_alert == 'true' && 18 || 5 }}
     steps:
       - uses: actions/checkout@v4
 
