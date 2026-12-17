@@ -877,7 +877,7 @@ def check_samsung_page(cfg: dict) -> list:
 def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> list:
     hits = []
     for r in rows:
-        if not r.get("inStock"):
+        if not r.get("inStock") or r.get('unknownFees'):
             continue
         if not meets_threshold(r["model"], r["eff"]):
             continue
@@ -1182,7 +1182,7 @@ def main() -> None:
     jm_ok = sum(1 for r in parsed if r["site"] == "JioMart")
 
     if json_mode:
-        hits_now = [r for r in in_stock_rows if meets_threshold(r["model"], r["eff"])]
+        hits_now = [r for r in in_stock_rows if not r.get('unknownFees') and meets_threshold(r["model"], r["eff"])]
         lowest_s26 = next((r for r in in_stock_rows if r["model"] == "S26 Ultra"), None)
         lowest_fold = next((r for r in in_stock_rows if r["model"] == "Z Fold8"), None)
         print(json.dumps({

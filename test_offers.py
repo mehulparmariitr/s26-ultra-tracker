@@ -7,6 +7,28 @@ import offers
 
 
 class TestOfferExtractionAndPricing(unittest.TestCase):
+    def test_ineligible_and_ambiguous_promotions(self):
+        for text in ['Max ₹7,000 instant discount on select Credit Cards','Save ₹15,000 on MRP',
+                     '<div>Flat ₹8,000 Instant Discount on HDFC Bank Credit Card</div><div>Credit Card EMI transactions only</div>']:
+            for site,cls in [('Vijay Sales','deals__panels--panel-card'),('Croma','offer-card'),('Amazon.in','vsx-offer-item')]:
+                page=f'<div id="InstantBankDiscount"><div class="{cls}">{text}</div></div>'
+                with self.subTest(site=site,text=text):
+                    self.assertEqual(offers.enrich(dict(site=site,listed=125000),page)['eff'],125000)
+
+    def test_no_savings_from_price_or_restricted_pill(self):
+        for text,terms in [('Buy at ₹1,35,999',''),('',''),('₹7,000 off','EMI only')]:
+            pill=dict(offerTitle='HDFC Bank',discountedPriceText=text,discountedPrice=135999,staticData=[dict(contentValue=terms)])
+            self.assertFalse((offers._parse_flipkart_nep_pill(pill,139999) or {}).get('eligible'))
+
+    def test_no_vague_stacking_or_other_sku(self):
+        page='<div class="offer-card">Flat ₹5,000 off on HDFC Bank Credit Card on top of sale price</div><div class="offer-card">Flat ₹4,000 Instant Discount on HDFC Bank Credit Card</div>'
+        self.assertEqual(offers.enrich(dict(site='Croma',listed=128000),page)['eff'],123000)
+        other='{"uid":"456","teaser-tag":"Apply CODE|Get ₹10000 off"}'
+        self.assertEqual(offers.enrich(dict(site='JioMart',listed=125000,pid='123'),other)['eff'],125000)
+        for page in ['"modelCode":"ABC","specialMessage":"Extra ₹ 7000 instant bank discount on HDFC & ICICI Credit Card EMI"',
+                     '{"modelCode":"ABC"},{"modelCode":"DEF","unfoldDescription":"Extra ₹ 7000 instant bank discount on HDFC"}']:
+            self.assertEqual(offers.enrich(dict(site='Samsung.com',listed=125000,pid='ABC'),page)['eff'],125000)
+
     def setUp(self):
         clock = patch.object(offers, '_today', return_value=datetime.date(2026,12,5), create=True)
         clock.start()
@@ -551,10 +573,10 @@ class TestOfferExtractionAndPricing(unittest.TestCase):
         )
         row_fold = {"model": "Z Fold8", "site": "Samsung.com", "pid": "SM-F971BZKD", "inStock": True, "listed": 179999}
         out_fold = offers.enrich(row_fold, html_fold)
-        # Applied ONCE (never doubled with Get at ₹170,999, never adds First Purchase or Exchange)
-        self.assertEqual(out_fold["payable"], 172999)
-        self.assertEqual(out_fold["eff"], 172999)
-        self.assertEqual(out_fold["totalDisc"], 7000)
+        # No eligible bank is identified. Retain the offer without deducting it.
+        self.assertEqual(out_fold["payable"], 179999)
+        self.assertEqual(out_fold["eff"], 179999)
+        self.assertEqual(out_fold["totalDisc"], 0)
         # Repeated instant bank clauses across specialMessage & unfoldDescription are deduplicated
         bank_offers = [o for o in out_fold["offers"] if o["kind"] == "instant_bank"]
         self.assertEqual(len(bank_offers), 1)

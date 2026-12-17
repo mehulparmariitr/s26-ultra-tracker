@@ -277,7 +277,9 @@ def _extract_compatibility_tags(text: str) -> tuple[list[str], bool]:
         text,
         re.I,
     )
-    lower = (cm.group(0) if cm else text).lower()
+    if not cm:
+        return [], False
+    lower = cm.group(0).lower()
     if "bank" in lower or "instant bank" in lower or "instant discount" in lower:
         tags.append("instant_bank")
     if "cashback" in lower:
@@ -288,8 +290,6 @@ def _extract_compatibility_tags(text: str) -> tuple[list[str], bool]:
         tags.append("coupon")
     if "coin" in lower or "supercoin" in lower:
         tags.append("coin")
-    if not tags:
-        tags.append("all")
     return tags, False
 
 
@@ -346,6 +346,8 @@ def _parse_offer_clause(
     clean = re.sub(r"\s+", " ", html_lib.unescape(text)).strip()
     if not clean:
         return None
+    if re.search(r'\bMRP\b|\b(?:buy|get) at\s*₹',clean,re.I) or ('%' not in clean and re.search(r'\bmax(?:imum)?\b',clean,re.I)):
+        return _make_offer(kind='excluded',title='Unverified saving',evidence=clean,excluded_reason='unverified_terms')
 
     # Coin redemption clause (account-dependent balance)
     coin_m = re.search(
@@ -717,6 +719,9 @@ def _parse_flipkart_nep_pill(pill: dict[str, Any], listed: int) -> dict[str, Any
         )
 
     full_text = " ".join(x for x in (title, sub_joined, disc_text, static_joined) if x)
+    reason = _detect_exclusion(full_text)
+    if reason:
+        return _make_offer(kind='excluded',title=title,evidence=full_text,excluded_reason=reason)
     issuer = _detect_issuer(title) or _detect_issuer(" ".join(bank_providers)) or _detect_issuer(full_text) or title
     card_type = _detect_card_type(" ".join(instruments)) or _detect_card_type(sub_joined) or _detect_card_type(full_text)
     validity = _extract_validity(static_joined)
@@ -789,8 +794,8 @@ def _parse_flipkart_nep_pill(pill: dict[str, Any], listed: int) -> dict[str, Any
             offer_id=offer_id,
         )
 
-    rm = re.search(RUPEE_NUM, disc_text, re.I)
-    amt = _parse_int(rm.group(1)) if rm else _parse_int(pill.get("discountedPrice"))
+    rm = re.fullmatch(RUPEE_NUM + r'\s*(?:off|cashback|discount)', disc_text, re.I)
+    amt = _parse_int(rm.group(1)) if rm else 0
     if amt <= 0 or amt >= listed:
         return None
     if min_spend is not None and listed < min_spend:
@@ -891,6 +896,7 @@ def _extract_flipkart(html: str, listed: int, row: dict[str, Any]) -> tuple[list
                             if isinstance(gv, dict):
                                 parsed_emi = _parse_flipkart_nep_pill(gv, listed)
                                 if parsed_emi:
+                                    parsed_emi.update(eligible=False, excludedReason='emi',kind='excluded')
                                     offers.append(parsed_emi)
                     else:
                         offers.append(
@@ -961,6 +967,17 @@ def _extract_flipkart(html: str, listed: int, row: dict[str, Any]) -> tuple[list
     return offers, meta
 
 
+def _divs(html, classes):
+    pattern = rf'''<div\b[^>]*class=["'][^"']*(?:{classes})[^"']*["'][^>]*>'''
+    for match in re.finditer(pattern,html,re.I):
+        depth = 1
+        for tag in re.compile(r'<(/?)div\b[^>]*>',re.I).finditer(html,match.end()):
+            depth += -1 if tag[1] else 1
+            if not depth:
+                yield html[match.end():tag.start()]
+                break
+
+
 def _extract_div_by_id(html: str, elem_id: str, max_len: int = 12000) -> str:
     m = re.search(rf'<div\b[^>]*\bid=["\']{re.escape(elem_id)}["\'][^>]*>', html, re.I)
     if not m:
@@ -977,7 +994,7 @@ def _extract_div_by_id(html: str, elem_id: str, max_len: int = 12000) -> str:
                 return chunk[: end_gt + 1] if end_gt >= 0 else chunk[: tm.end()]
         else:
             depth += 1
-    return chunk
+    return ''
 
 
 def _extract_amazon(html: str, listed: int, row: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -994,7 +1011,7 @@ def _extract_amazon(html: str, listed: int, row: dict[str, Any]) -> tuple[list[d
 
     bank_detailed = False
     if bank_sheet:
-        items = re.findall(r'<div[^>]*class=["\'][^"\']*vsx-offer-item[^"\']*["\'][^>]*>(.*?)</div>', bank_sheet, re.S | re.I)
+        items = list(_divs(bank_sheet,'vsx-offer-item'))
         if not items:
             items = re.findall(r"<li[^>]*>(.*?)</li>", bank_sheet, re.S | re.I)
         for raw_it in items:
@@ -1008,7 +1025,7 @@ def _extract_amazon(html: str, listed: int, row: dict[str, Any]) -> tuple[list[d
 
     cb_detailed = False
     if cb_sheet:
-        items = re.findall(r'<div[^>]*class=["\'][^"\']*vsx-offer-item[^"\']*["\'][^>]*>(.*?)</div>', cb_sheet, re.S | re.I)
+        items = list(_divs(cb_sheet,'vsx-offer-item'))
         if not items:
             items = re.findall(r"<li[^>]*>(.*?)</li>", cb_sheet, re.S | re.I)
         for raw_it in items:
@@ -1113,7 +1130,8 @@ def _extract_samsung(html: str, listed: int, row: dict[str, Any]) -> tuple[list[
             clauses.append(m.group(1))
 
     # 3. Page-level unfoldTitle & unfoldDescription (skip advertised effective price banners "Get at ₹...")
-    for key in ("unfoldTitle", "unfoldDescription"):
+    codes = set(re.findall(r'"modelCode"\s*:\s*"([^"]+)"',cleaned))
+    for key in (() if pid and codes - {pid, pid+'INS'} else ("unfoldTitle", "unfoldDescription")):
         for m in re.finditer(rf'"{key}"\s*:\s*"([^"]+)"', cleaned):
             meta["recognized"] = True
             clauses.append(m.group(1))
@@ -1132,7 +1150,7 @@ def _extract_samsung(html: str, listed: int, row: dict[str, Any]) -> tuple[list[
         decoded = re.sub(r"<br\s*/?>", "\n", decoded, flags=re.I)
         decoded = re.sub(r"<[^>]+>", " ", decoded)
         # Split into atomic clauses on bullet, newline, &, or " or "
-        parts = re.split(r"[\n•&]+|\bor\b", decoded)
+        parts = re.split(r"[\n•]+|(?:&|\bor\b)\s*(?=₹)", decoded)
         for part in parts:
             part = re.sub(r"\s+", " ", part).strip()
             if not part or len(part) < 5:
@@ -1174,12 +1192,8 @@ def _extract_vijay_sales(html: str, listed: int, row: dict[str, Any]) -> tuple[l
         meta["recognized"] = True
 
     # 1. Active deals__panels--panel-card elements
-    for m in re.finditer(
-        r'<div[^>]*class=["\'][^"\']*deals__panels--panel-card[^"\']*["\'][^>]*>(.*?)</div>',
-        cleaned,
-        re.S | re.I,
-    ):
-        txt = _strip_tags(m.group(1))
+    for block in _divs(cleaned,'deals__panels--panel-card'):
+        txt = _strip_tags(block)
         parsed = _parse_offer_clause(txt, listed, default_kind="instant_bank")
         if parsed:
             offers.append(parsed)
@@ -1200,12 +1214,8 @@ def _extract_vijay_sales(html: str, listed: int, row: dict[str, Any]) -> tuple[l
                 offers.append(parsed)
 
     # 3. Non-empty coupon cards
-    for m in re.finditer(
-        r'<div[^>]*class=["\'][^"\']*product__price--deals-coupon[^"\']*["\'][^>]*>(.*?)</div>',
-        cleaned,
-        re.S | re.I,
-    ):
-        txt = _strip_tags(m.group(1))
+    for block in _divs(cleaned,'product__price--deals-coupon'):
+        txt = _strip_tags(block)
         if txt:
             parsed = _parse_offer_clause(txt, listed, default_kind="coupon")
             if parsed:
@@ -1253,6 +1263,13 @@ def _extract_generic_pdp_or_json(
     seen_teasers: set[str] = set()
     for tm in re.finditer(r'"teaser-tag"\s*:\s*"([^"]+)"', cleaned):
         meta["recognized"] = True
+        if row.get('pid'):
+            parent = cleaned[cleaned.rfind('{',0,tm.start()):cleaned.find('}',tm.end())]
+            if not re.search(r'"(?:uid|sku|code)"\s*:\s*"?'+re.escape(str(row['pid']))+r'\b',parent):
+                meta['incomplete'] = True
+                continue
+            date_match = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"',parent)
+            teaser_validity = date_match[1] if date_match else ''
         tval = tm.group(1).strip()
         if tval and tval not in seen_teasers:
             seen_teasers.add(tval)
@@ -1272,24 +1289,16 @@ def _extract_generic_pdp_or_json(
                 offers.append(parsed)
 
     # 2. Structured HTML offer containers (Croma .pdp-offers/.offer-card, RD .pdp-bank-offers, generic offer lists)
-    container_pats = [
-        r'<div[^>]*class=["\'][^"\']*(?:offer-card|bank-offer|pdp-offer|promo-card)[^"\']*["\'][^>]*>(.*?)</div>',
-        r'<div[^>]*class=["\'][^"\']*(?:pdp-bank-offers|pdp-offers)[^"\']*["\'][^>]*>(.*?)</div>',
-    ]
+    container_pats = ['offer-card|bank-offer|pdp-offer|promo-card']
     extracted_from_dom = False
     seen_texts: set[str] = set()
     for cpat in container_pats:
-        for m in re.finditer(cpat, cleaned, re.S | re.I):
+        for block in _divs(cleaned,cpat):
             meta["recognized"] = True
-            block = m.group(1)
             # If block contains <li> or nested offer-card divs, split on them; otherwise parse block itself
             sub_items = re.findall(r"<li[^>]*>(.*?)</li>", block, re.S | re.I)
             if not sub_items:
-                sub_items = re.findall(
-                    r'<div[^>]*class=["\'][^"\']*offer-card[^"\']*["\'][^>]*>(.*?)</div>',
-                    block,
-                    re.S | re.I,
-                )
+                sub_items = list(_divs(block,'offer-card'))
             if not sub_items:
                 sub_items = [block]
             for raw_item in sub_items:
@@ -1368,6 +1377,9 @@ def extract_offers(
     extracted = _dedupe_offers(extracted)
     today = _today()
     for offer in extracted:
+        if offer['eligible'] and offer['kind'] in ('instant_bank','cashback') and offer.get('issuer') in ('','Select Bank',None):
+            offer.update(eligible=False,excludedReason='unknown_issuer')
+            meta['incomplete'] = True
         if offer['eligible'] and not _active(offer.get('validity'), today):
             offer.update(eligible=False, excludedReason='outside_or_unknown_validity')
 
@@ -1384,6 +1396,8 @@ def extract_offers(
 
 
 def _pair_explicitly_compatible(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    if a['kind'] == b['kind']:
+        return False
     if a.get("incompatible") or b.get("incompatible"):
         return False
     a_tags = set(a.get("compatibleWith") or [])

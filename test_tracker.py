@@ -9,6 +9,9 @@ import tracker
 
 
 class TestDirectTrackerRules(unittest.TestCase):
+    def test_unknown_mandatory_fee_suppresses_alert(self):
+        row=dict(key='Flipkart:xyz',model='S26 Ultra',listed=123500,eff=119799,inStock=True,unknownFees=['Packaging'])
+        self.assertFalse(tracker.select_hits([row],{},10000,True))
     def test_selected_samsung_india_suffix(self):
         r = dict(site='Samsung.com',pid='SM-F971BZKD')
         self.assertTrue(tracker.same_product(r,'"presetModel": "SM-F971BZKDINS"'))
