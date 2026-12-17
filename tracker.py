@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """24/7 direct retailer price tracker (India) for:
-  - Samsung Galaxy S26 Ultra 5G (12GB/256GB): strictly effective < Rs. 1,20,000
-  - Samsung Galaxy Z Fold8 5G (12GB/256GB, standard): strictly effective < Rs. 1,45,000
+  - Samsung Galaxy S26 Ultra 5G: strictly effective < Rs. 1,20,000
+  - Samsung Galaxy Z Fold8 5G (standard): strictly effective < Rs. 1,45,000
 
 Checks 7 official retailer websites directly:
   Flipkart, Amazon.in, Samsung.com India, Vijay Sales, Croma, Reliance Digital, JioMart.
@@ -9,6 +9,8 @@ No third-party price aggregators. Sends iPhone push (ntfy.sh) + personal Gmail S
 Health checks are silent (stdout logs only).
 """
 import concurrent.futures
+import contextlib
+import collections
 import datetime
 import json
 import os
@@ -119,22 +121,31 @@ def meets_threshold(model: str, eff_price: int) -> bool:
     return limit is not None and eff_price > 0 and eff_price < limit
 
 
-def matches_model_256(model: str, title: str) -> bool:
+def storage_of(title):
+    sizes = {re.sub(r'\s+', '', s.upper()).replace('1024GB', '1TB') for s in
+             re.findall(r'\b(?:(?:256|512|1024)\s*GB|1\s*TB)\b', title or '', re.I)}
+    return sizes.pop() if len(sizes) == 1 else ''
+
+
+def matches_model_256(model, title):
+    return matches_variant(model, title) and storage_of(title) == '256GB'
+
+
+def matches_variant(model: str, title: str, all_sizes=True) -> bool:
     if not title:
         return False
     t = re.sub(r"\s+", " ", title).strip()
-    if re.search(r"\b(used|renewed|refurbished|pre-owned|open\s*box)\b", t, re.I):
+    if re.search(r"\b(used|renewed|refurbished|pre[- ]?owned|open[- ]?box|demo|case|cover|protector|imported)\b", t, re.I):
         return False
     if re.search(r"\+\s*samsung\s*care", t, re.I):
         return False
-    if not re.search(r"\b256\s*GB\b", t, re.I):
-        return False
-    if re.search(r"\b(512\s*GB|1\s*TB)\b", t, re.I):
+    size = storage_of(t)
+    if not size or (not all_sizes and size != '256GB'):
         return False
     if model == "S26 Ultra":
         return bool(re.search(r"\bS26\s+Ultra\b", t, re.I))
     if model == "Z Fold8":
-        return bool(re.search(r"\bZ\s*Fold\s*8\b", t, re.I)) and not re.search(r"\bUltra\b", t, re.I)
+        return bool(re.search(r"\bZ\s*Fold\s*8\b", t, re.I)) and not re.search(r"\b(Ultra|Wide|FE)\b", t, re.I)
     return False
 
 
@@ -224,19 +235,23 @@ def _iter_jsonld_objects(html: str):
             yield parsed
 
 
-def parse_flipkart_html(html: str, model: str) -> dict:
+def parse_flipkart_html(html: str, model: str, all_sizes=False) -> dict:
     lo, hi = PRICE_BOUNDS[model]
     ld_price = 0
     ld_in_stock = None
     ld_name = ""
+    ld_sku = ''
 
     for obj in _iter_jsonld_objects(html):
         if obj.get("@type") == "Product":
             ld_name = str(obj.get("name") or "")
+            ld_sku = str(obj.get('sku') or '')
             offers = obj.get("offers") or {}
             if isinstance(offers, list) and offers:
                 offers = offers[0]
             if isinstance(offers, dict):
+                if offers.get('itemCondition') and 'NewCondition' not in offers['itemCondition']:
+                    return {'ok':False,'diag':'condition'}
                 try:
                     p = int(float(offers.get("price") or 0))
                 except Exception:
@@ -252,15 +267,10 @@ def parse_flipkart_html(html: str, model: str) -> dict:
 
     title_m = re.search(r'"(?:newTitle|title|productTitle)":"([^"]+)"', html)
     title_cand = ld_name or (title_m.group(1) if title_m else "")
-    if title_cand and not matches_model_256(model, title_cand):
+    if not matches_variant(model, title_cand, all_sizes):
         return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{title_cand[:50]}"}
 
-    if lo <= ld_price <= hi:
-        listed = ld_price
-    else:
-        prices = [int(m.replace(",", "")) for m in re.findall(r'"text":"₹([0-9,]+)"', html)]
-        prices = [n for n in prices if lo <= n <= hi]
-        listed = prices[0] if prices else 0
+    listed = ld_price
     if listed < lo:
         return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"no_price ld={ld_price}"}
 
@@ -286,10 +296,12 @@ def parse_flipkart_html(html: str, model: str) -> dict:
 
     has_buy = bool(re.search(r'"text":"Buy now"|"text":"Buy with EMI"|"text":"Add to cart"', html, re.I))
     has_notify = bool(re.search(r'"text":"Notify Me"|"text":"Currently out of stock"|"text":"Sold Out"', html, re.I))
-    in_stock = False if has_notify else (True if has_buy else bool(ld_in_stock))
+    in_stock = not has_notify and ld_in_stock is not False and (has_buy or bool(ld_in_stock))
 
     return {
         "ok": True,
+        "storage": storage_of(title_cand),
+        "selectedSku": ld_sku,
         "inStock": in_stock,
         "listed": listed,
         "totalDisc": total_disc,
@@ -313,22 +325,24 @@ def _extract_amazon_box_amount(html: str, box_id: str) -> int:
     return val if 0 < val <= 30000 else 0
 
 
-def parse_amazon_html(html: str, model: str) -> dict:
+def parse_amazon_html(html: str, model: str, all_sizes=False) -> dict:
     lo, hi = PRICE_BOUNDS[model]
     title_m = re.search(r'id="productTitle"[^>]*>([^<]+)<', html)
     title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
-    if not matches_model_256(model, title):
+    if not matches_variant(model, title, all_sizes):
         htitle_m = re.search(r"<title[^>]*>([^<]+)</title>", html, re.I)
         htitle = re.sub(r"\s+", " ", htitle_m.group(1)).strip() if htitle_m else ""
         shown = title or f"page={htitle}"
         return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{shown[:60]}"}
 
+    sku_match = re.search(r'<input[^>]*id="ASIN"[^>]*value="([A-Z0-9]{10})"', html)
+    sku = sku_match[1] if sku_match else ''
     has_buybox = bool(re.search(r'id="buy-now-button"|id="add-to-cart-button"', html))
     avail_idx = html.find('id="availability"')
     avail_txt = re.sub(r"<[^>]+>", " ", html[avail_idx:avail_idx + 500]) if avail_idx >= 0 else ""
     is_unavail = bool(re.search(r"Currently unavailable|Temporarily out of stock", avail_txt, re.I))
     if not has_buybox or is_unavail:
-        return {"ok": True, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_buybox"}
+        return {"ok": True, "selectedSku": sku, "storage": storage_of(title), "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_buybox"}
 
     core_idx = html.find("corePriceDisplay_desktop_feature_div")
     if core_idx < 0:
@@ -366,6 +380,8 @@ def parse_amazon_html(html: str, model: str) -> dict:
 
     return {
         "ok": True,
+        "storage": storage_of(title),
+        "selectedSku": sku,
         "inStock": True,
         "listed": listed,
         "totalDisc": total_disc,
@@ -376,7 +392,7 @@ def parse_amazon_html(html: str, model: str) -> dict:
     }
 
 
-def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str) -> list:
+def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str, all_sizes=False) -> list:
     lo, hi = PRICE_BOUNDS[model]
     # Explicit instant bank discount only (excludes First Purchase Benefit, Corporate+, Exchange Bonus, EMI)
     bank_matches = [
@@ -399,7 +415,7 @@ def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str) ->
             name = re.sub(r"\s+", " ", str(v.get("name") or "")).strip()
             if not sku.startswith(sku_prefix) or sku in seen_skus:
                 continue
-            if not matches_model_256(model, name):
+            if not matches_variant(model, name, all_sizes):
                 continue
             offers = v.get("offers") or {}
             if not isinstance(offers, dict):
@@ -409,15 +425,18 @@ def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str) ->
             except Exception:
                 listed = 0
             if not (lo <= listed <= hi):
-                continue
+                if not all_sizes:
+                    continue
+                listed = 0
             avail = str(offers.get("availability") or "")
-            in_stock = "InStock" in avail
-            color = re.sub(r"^.*\b\d+\s*GB\s*", "", name).strip() or sku
+            in_stock = listed > 0 and "InStock" in avail
+            color = re.sub(r"^.*\b\d+\s*[GT]B\s*", "", name).strip() or sku
             seen_skus.add(sku)
             full_sku = sku if sku.endswith("INS") else f"{sku}INS"
             rows.append({
                 "model": model,
                 "site": "Samsung.com",
+                "storage": storage_of(name),
                 "color": color,
                 "pid": sku,
                 "url": f"{base_url}?modelCode={full_sku}",
@@ -425,20 +444,20 @@ def parse_samsung_html(html: str, model: str, sku_prefix: str, base_url: str) ->
                 "inStock": in_stock,
                 "listed": listed,
                 "seller": "Samsung India",
-                "totalDisc": bank_disc,
-                "offerDesc": offer_desc,
-                "eff": listed - bank_disc,
+                "totalDisc": 0 if all_sizes else bank_disc,
+                "offerDesc": '' if all_sizes else offer_desc,
+                "eff": listed if all_sizes else listed - bank_disc,
             })
     return rows
 
 
-def parse_vijaysales_html(html: str, model: str) -> dict:
+def parse_vijaysales_html(html: str, model: str, all_sizes=False) -> dict:
     lo, hi = PRICE_BOUNDS[model]
     for obj in _iter_jsonld_objects(html):
         if obj.get("@type") != "Product":
             continue
         name = str(obj.get("name") or "")
-        if not matches_model_256(model, name):
+        if not matches_variant(model, name, all_sizes):
             return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{name[:50]}"}
         offers = obj.get("offers") or {}
         if isinstance(offers, list) and offers:
@@ -458,6 +477,8 @@ def parse_vijaysales_html(html: str, model: str) -> dict:
         in_stock = "InStock" in avail
         return {
             "ok": True,
+            "storage": storage_of(name),
+            "selectedSku": str(obj.get('sku') or ''),
             "inStock": in_stock,
             "listed": listed,
             "totalDisc": 0,
@@ -469,7 +490,7 @@ def parse_vijaysales_html(html: str, model: str) -> dict:
     return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": "no_product_ld"}
 
 
-def parse_croma_search(payload: dict, model: str) -> list:
+def parse_croma_search(payload: dict, model: str, all_sizes=False) -> list:
     lo, hi = PRICE_BOUNDS[model]
     rows = []
     seen = set()
@@ -478,7 +499,7 @@ def parse_croma_search(payload: dict, model: str) -> list:
             continue
         code = str(p.get("code") or "").strip()
         name = re.sub(r"\s+", " ", str(p.get("name") or "")).strip()
-        if not code or code in seen or not matches_model_256(model, name):
+        if not code or code in seen or not matches_variant(model, name, all_sizes):
             continue
         pin_p = p.get("pincodePrice") or {}
         base_p = p.get("price") or {}
@@ -492,7 +513,7 @@ def parse_croma_search(payload: dict, model: str) -> list:
         if not (lo <= listed <= hi):
             continue
         stock_flag = p.get("stockFlag")
-        in_stock = bool(stock_flag) if isinstance(stock_flag, list) else bool(stock_flag)
+        in_stock = bool(stock_flag) if isinstance(stock_flag, list) else stock_flag is True
         paren_m = re.search(r"\(([^)]+)\)", name)
         color = paren_m.group(1).split(",")[-1].strip() if paren_m else code
         url_path = str(p.get("url") or "").strip()
@@ -501,6 +522,7 @@ def parse_croma_search(payload: dict, model: str) -> list:
         rows.append({
             "model": model,
             "site": "Croma",
+            "storage": storage_of(name),
             "color": color,
             "pid": code,
             "url": url,
@@ -515,7 +537,7 @@ def parse_croma_search(payload: dict, model: str) -> list:
     return rows
 
 
-def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: str) -> list:
+def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: str, all_sizes=False) -> list:
     lo, hi = PRICE_BOUNDS[model]
     items = payload.get("items") or (payload.get("data") or {}).get("items") or []
     rows = []
@@ -525,7 +547,7 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
             continue
         uid = str(it.get("uid") or "").strip()
         name = re.sub(r"\s+", " ", str(it.get("name") or "")).strip()
-        if not uid or uid in seen or not matches_model_256(model, name):
+        if not uid or uid in seen or not matches_variant(model, name, all_sizes):
             continue
         price_obj = it.get("price") or {}
         eff_obj = price_obj.get("effective") if isinstance(price_obj, dict) else {}
@@ -536,7 +558,7 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
             listed = 0
         if not (lo <= listed <= hi):
             continue
-        in_stock = bool(it.get("sellable"))
+        in_stock = it.get('sellable') is True
         parts = [seg.strip() for seg in name.split(",") if seg.strip()]
         if len(parts) >= 2 and re.search(r"mobile\s+phone", parts[-1], re.I):
             color = parts[-2]
@@ -548,6 +570,7 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
         rows.append({
             "model": model,
             "site": site,
+            "storage": storage_of(name),
             "color": color,
             "pid": uid,
             "url": url,
@@ -584,9 +607,9 @@ def check_croma_queries(queries: list) -> list:
                 if r.status_code != 200:
                     print(f"  [MISS] {cfg['model']} | Croma: http={r.status_code}")
                     continue
-                rows = parse_croma_search(r.json(), cfg["model"])
+                rows = parse_croma_search(r.json(), cfg["model"], all_sizes=True)
                 if not rows:
-                    print(f"  [MISS] {cfg['model']} | Croma: 0 matching 256GB items")
+                    print(f"  [MISS] {cfg['model']} | Croma: 0 matching items")
                 out.extend(rows)
             except Exception as e:
                 print(f"  [MISS] {cfg['model']} | Croma: {str(e)[:60]}")
@@ -619,9 +642,9 @@ def check_reliance_queries(queries: list) -> list:
                 if r.status_code != 200:
                     print(f"  [MISS] {cfg['model']} | Reliance Digital: http={r.status_code}")
                     continue
-                rows = parse_fynd_catalog(r.json(), cfg["model"], "Reliance Digital", "https://www.reliancedigital.in/product/")
+                rows = parse_fynd_catalog(r.json(), cfg["model"], "Reliance Digital", "https://www.reliancedigital.in/product/", all_sizes=True)
                 if not rows:
-                    print(f"  [MISS] {cfg['model']} | Reliance Digital: 0 matching 256GB items")
+                    print(f"  [MISS] {cfg['model']} | Reliance Digital: 0 matching items")
                 out.extend(rows)
             except Exception as e:
                 print(f"  [MISS] {cfg['model']} | Reliance Digital: {str(e)[:60]}")
@@ -674,9 +697,9 @@ def check_jiomart_queries(queries: list) -> list:
                 if code != 200 or not isinstance(payload, dict):
                     print(f"  [MISS] {cfg['model']} | JioMart: http={code}")
                     continue
-                rows = parse_fynd_catalog(payload, cfg["model"], "JioMart", "https://www.jiomart.com/product/")
+                rows = parse_fynd_catalog(payload, cfg["model"], "JioMart", "https://www.jiomart.com/product/", all_sizes=True)
                 if not rows:
-                    print(f"  [MISS] {cfg['model']} | JioMart: 0 matching 256GB items")
+                    print(f"  [MISS] {cfg['model']} | JioMart: 0 matching items")
                 out.extend(rows)
             except Exception as e:
                 print(f"  [MISS] {cfg['model']} | JioMart: {str(e)[:60]}")
@@ -691,7 +714,7 @@ def check_jiomart_queries(queries: list) -> list:
 
 def check_direct_item(it: dict, amz_cookie_jar: str = ""):
     site = it["site"]
-    attempts = 2 if site in ("Flipkart", "Amazon.in") else 1
+    attempts = 2
     last_diag = "unrun"
     for attempt in range(attempts):
         if attempt > 0:
@@ -710,27 +733,42 @@ def check_direct_item(it: dict, amz_cookie_jar: str = ""):
             last_diag = f"http={code} {err}".strip()
             continue
         if site == "Flipkart":
-            parsed = parse_flipkart_html(html, it["model"])
+            parsed = parse_flipkart_html(html, it["model"], True)
         elif site == "Amazon.in":
-            parsed = parse_amazon_html(html, it["model"])
+            parsed = parse_amazon_html(html, it["model"], True)
         elif site == "Vijay Sales":
-            parsed = parse_vijaysales_html(html, it["model"])
+            parsed = parse_vijaysales_html(html, it["model"], True)
         else:
             return None
         if parsed["ok"]:
-            return {
-                **it,
-                "key": f"{site}:{it['pid']}",
-                "inStock": parsed["inStock"],
-                "listed": parsed["listed"],
-                "seller": parsed["seller"],
-                "totalDisc": parsed["totalDisc"],
-                "offerDesc": parsed["offerDesc"],
-                "eff": parsed["eff"],
-            }
+            return direct_result(it, parsed, html)
         last_diag = parsed.get("diag", "parse_fail")
-    print(f"  [MISS] {it['model']} | {site} {it['color']}: {last_diag}")
+    print(f"  [MISS] {it['model']} | {site} {it['color']} {it['pid']}: {last_diag}")
     return None
+
+
+def direct_result(item, parsed, html):
+    if parsed.get('selectedSku') and parsed['selectedSku'] != item['pid']:
+        print('[MISS] redirected SKU', item['pid'], parsed['selectedSku'])
+        return None
+    expected = storage_of(item.get('storage') or '')
+    if expected and expected != parsed['storage']:
+        print('[MISS] redirected capacity', item['pid'], expected, parsed['storage'])
+        return None
+    row = {**item, **parsed, 'key': f"{item['site']}:{item['pid']}"}
+    return apply_offers(row, html)
+
+
+def apply_offers(row, html):
+    from offers import enrich
+    base = dict(row, eff=row['listed'], totalDisc=0, payable=row['listed'], cashback=0,
+                offerDesc='', offers=[], offerStatus='unavailable' if not row['inStock'] else 'unverified')
+    if html and row['inStock']:
+        try:
+            return enrich(dict(base), html)
+        except Exception as exc:
+            print('[MISS] offers', row['key'], type(exc).__name__)
+    return base
 
 
 def check_amazon_items(items: list) -> list:
@@ -780,24 +818,15 @@ def check_amazon_items(items: list) -> list:
                 if code != 200 or not html:
                     last_diag = f"http={code} {err}".strip()
                     continue
-                parsed = parse_amazon_html(html, it["model"])
+                parsed = parse_amazon_html(html, it["model"], True)
                 if parsed["ok"]:
-                    row = {
-                        **it,
-                        "key": f"Amazon.in:{it['pid']}",
-                        "inStock": parsed["inStock"],
-                        "listed": parsed["listed"],
-                        "seller": parsed["seller"],
-                        "totalDisc": parsed["totalDisc"],
-                        "offerDesc": parsed["offerDesc"],
-                        "eff": parsed["eff"],
-                    }
+                    row = direct_result(it, parsed, html)
                     break
                 last_diag = parsed.get("diag", "parse_fail")
             if row:
                 out.append(row)
             else:
-                print(f"  [MISS] {it['model']} | Amazon.in {it['color']}: {last_diag}")
+                print(f"  [MISS] {it['model']} | Amazon.in {it['color']} {it['pid']}: {last_diag}")
     finally:
         if sess is not None:
             try:
@@ -817,9 +846,9 @@ def check_samsung_page(cfg: dict) -> list:
     if code != 200 or not html:
         print(f"  [MISS] {cfg['model']} | Samsung.com: http={code} {err}".strip())
         return []
-    rows = parse_samsung_html(html, cfg["model"], cfg["skuPrefix"], cfg["url"])
+    rows = parse_samsung_html(html, cfg["model"], cfg["skuPrefix"], cfg["url"], True)
     if not rows:
-        print(f"  [MISS] {cfg['model']} | Samsung.com: no 256GB variants parsed")
+        print(f"  [MISS] {cfg['model']} | Samsung.com: no variants parsed")
     return rows
 
 
@@ -831,9 +860,11 @@ def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> lis
         if not meets_threshold(r["model"], r["eff"]):
             continue
         sig = f"{r['key']}|{r['listed']}|{r['eff']}"
-        last_ts = int(buy_last.get(sig) or 0)
-        if (now_ts - last_ts) >= BUY_ZONE_REPEAT_SEC:
-            hits.append({**r, "sig": sig, "needPush": True, "needEmail": has_gmail})
+        def due(channel):
+            return now_ts - int(buy_last.get(sig + '|' + channel, buy_last.get(sig, 0))) >= BUY_ZONE_REPEAT_SEC
+        push, email = due('push'), has_gmail and due('email')
+        if push or email:
+            hits.append({**r, "sig": sig, "needPush": push, "needEmail": email})
     hits.sort(key=lambda h: (h["model"], h["eff"]))
     return hits
 
@@ -861,16 +892,17 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
     best = hits[0]
     models = sorted({h["model"] for h in hits})
     header_model = " & ".join(models)
-    title = f"{prefix}{best['model']}: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
+    title = f"{prefix}{best['model']} {best.get('storage','')}: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
     lines = []
     for h in hits:
         s_tag = f" [{h['seller']}]" if h.get("seller") else ""
         o_tag = f", {h['offerDesc']}" if h.get("offerDesc") else ""
         lines.append(
-            f"- {h['model']} | {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
+            f"- {h['model']} {h.get('storage','')} | {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
+            f"(pay Rs. {fmt_inr(h.get('payable', h['eff']))}, cashback Rs. {fmt_inr(h.get('cashback', 0))}) "
             f"(Listed Rs. {fmt_inr(h['listed'])}{o_tag}) | {h['url']}"
         )
-    body = f"{prefix}{header_model} 256GB Direct Deal ({ist_str})\n\n" + "\n".join(lines)
+    body = f"{prefix}{header_model} Direct Deal ({ist_str}) — verify eligibility and checkout-only fees.\n\n" + "\n".join(lines)
     return title, body
 
 
@@ -942,28 +974,131 @@ def save_state(st: dict) -> None:
         f.write("\n")
 
 
+def size_queries(config):
+    for cfg in config:
+        yield cfg
+        for size in ('256GB', '512GB', '1TB'):
+            query = 'Samsung Galaxy ' + cfg['model'] + ' ' + size
+            if query != cfg['query']:
+                yield dict(cfg, query=query)
+
+
+def retailer_url(row):
+    hosts = {'Croma':'www.croma.com', 'Reliance Digital':'www.reliancedigital.in',
+             'JioMart':'www.jiomart.com', 'Samsung.com':'www.samsung.com',
+             'Flipkart':'www.flipkart.com', 'Amazon.in':'www.amazon.in', 'Vijay Sales':'www.vijaysales.com'}
+    u = urllib.parse.urlsplit(row['url'])
+    return u.scheme == 'https' and u.netloc == hosts.get(row['site']) and bool(u.path.strip('/'))
+
+
+def catalogue_offers(row):
+    if not row['inStock']:
+        return dict(apply_offers(row, ''), offerStatus='unpriced' if not row['listed'] else 'unavailable')
+    host = urllib.parse.urlsplit(row['url']).hostname
+    status = 'unparsed'
+    for _ in range(2):
+        try:
+            resp = cffi_requests.get(row['url'], impersonate='chrome', timeout=9)
+            if resp.status_code != 200:
+                status = 'http-' + str(resp.status_code)
+                if resp.status_code in (403, 404, 429):
+                    break
+                continue
+            html = resp.text
+            if urllib.parse.urlsplit(resp.url).hostname != host or not same_product(row, html):
+                break
+            return apply_offers(row, html)
+        except Exception as exc:
+            status = type(exc).__name__
+    return dict(apply_offers(row, ''), offerStatus=status)
+
+
+def same_product(row, html):
+    if row['site'] == 'Samsung.com':
+        return f'"presetModel":"{row["pid"]}"' in html
+    title = re.search(r'<title[^>]*>([^<]+)</title>', html, re.I)
+    return bool(title and row['pid'] in html and matches_variant(row['model'], title[1])
+                and storage_of(title[1]) == row['storage'])
+
+
+def remember_listings(previous, rows):
+    # Only retain catalogue references. Availability and prices must be fetched anew.
+    hosts = {i['site']: urllib.parse.urlsplit(i['url']).netloc for i in DIRECT_ITEMS}
+    saved = {}
+    for r in [*previous, *rows]:
+        if r['site'] not in hosts or r['model'] not in THRESHOLDS:
+            continue
+        u = urllib.parse.urlsplit(r['url'])
+        if u.scheme != 'https' or u.netloc != hosts[r['site']] or not re.fullmatch('[A-Za-z0-9]+', r['pid']):
+            continue
+        query = 'pid=' + r['pid'] if r['site'] == 'Flipkart' else ''
+        ref = {k:r[k] for k in ('site','model','color','pid','storage')}
+        ref['url'] = u._replace(fragment='', query=query).geturl()
+        saved[(r['site'], r['pid'])] = ref
+    return [saved[k] for k in sorted(saved)]
+
+
+def coverage_index(previous, rows):
+    current = {r['key']: [r['model'],r['storage'],r['color']] for r in rows}
+    return {**previous, **current}, sorted(previous.keys() - current.keys())
+
+
+def local_cache():
+    path = os.environ.get('LOCAL_LISTINGS')
+    if path:
+        try:
+            with open(path, encoding='utf-8') as stream:
+                data = json.load(stream)
+                return data if isinstance(data, dict) else {}
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    return {}
+
+
+def local_listings():
+    return remember_listings([], local_cache().get('listings', []))
+
+
 def collect_all_rows() -> list:
-    non_amz_items = [it for it in DIRECT_ITEMS if it["site"] != "Amazon.in"]
-    amz_items = [it for it in DIRECT_ITEMS if it["site"] == "Amazon.in"]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-        item_futs = [ex.submit(check_direct_item, it) for it in non_amz_items]
-        sam_futs = [ex.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
-        amz_fut = ex.submit(check_amazon_items, amz_items)
-        croma_fut = ex.submit(check_croma_queries, CROMA_QUERIES)
-        rd_fut = ex.submit(check_reliance_queries, RELIANCE_QUERIES)
-        jm_fut = ex.submit(check_jiomart_queries, JIOMART_QUERIES)
-
-        parsed = [f.result() for f in item_futs if f.result()]
-        for sf in sam_futs:
-            parsed.extend(sf.result())
-        for extra_fut in (amz_fut, croma_fut, rd_fut, jm_fut):
-            parsed.extend(extra_fut.result())
-
-    # Deduplicate by key in case a search query overlaps
-    dedup = {}
-    for r in parsed:
-        dedup[r["key"]] = r
-    return list(dedup.values())
+    from discovery import discover
+    rows = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+        discovery = pool.submit(discover, DIRECT_ITEMS)
+        jobs = [pool.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
+        for fn, config in [(check_croma_queries, CROMA_QUERIES), (check_reliance_queries, RELIANCE_QUERIES),
+                           (check_jiomart_queries, JIOMART_QUERIES)]:
+            for cfg in config:
+                jobs.append(pool.submit(fn, list(size_queries([cfg]))))
+        try:
+            items = discovery.result()
+        except Exception as exc:
+            print('[MISS] discovery', type(exc).__name__)
+            items = DIRECT_ITEMS
+        retained = remember_listings(load_state().get('listings', []), local_listings())
+        known = {(i['site'], i['pid']): i for i in [*retained, *DIRECT_ITEMS, *items] if retailer_url(i)}
+        amazon = [i for i in known.values() if i['site'] == 'Amazon.in']
+        direct = [pool.submit(check_amazon_items, amazon[n::3]) for n in range(3)]
+        direct.extend(pool.submit(check_direct_item, it) for it in known.values() if it['site'] != 'Amazon.in')
+        for job in concurrent.futures.as_completed(jobs):
+            try:
+                for row in job.result():
+                    if retailer_url(row) and row['key'] not in rows:
+                        rows[row['key']] = None
+                        direct.append(pool.submit(catalogue_offers, row))
+            except Exception as exc:
+                print('[MISS] catalogue', type(exc).__name__)
+        for job in concurrent.futures.as_completed(direct):
+            try:
+                result = job.result()
+                for row in result if isinstance(result, list) else [result]:
+                    if row:
+                        rows[row['key']] = row
+            except Exception as exc:
+                print('[MISS] product', type(exc).__name__)
+    for site, pid in known:
+        if f'{site}:{pid}' not in rows:
+            print('[MISS] expected listing', site, pid)
+    return [row for row in rows.values() if row]
 
 
 def main() -> None:
@@ -975,7 +1110,28 @@ def main() -> None:
     json_mode = ("--json" in sys.argv) or (os.environ.get("JSON_OUTPUT", "").lower() == "true")
     has_gmail = bool(os.environ.get("GMAIL_APP_PASSWORD", "").strip())
 
-    parsed = collect_all_rows()
+    local = '--local' in sys.argv
+    with contextlib.redirect_stdout(sys.stderr if local or json_mode else sys.stdout):
+        parsed = collect_all_rows()
+    if local:
+        hits = select_hits(parsed, {}, now_ts, False)
+        title, body = format_alert(hits, ist_str) if hits else ('', '')
+        index, missing = coverage_index(local_cache().get('index', {}), parsed)
+        path = os.environ.get('LOCAL_LISTINGS')
+        if path and not dry_run:
+            try:
+                with open(path + '.new', 'w', encoding='utf-8') as stream:
+                    json.dump({'listings': remember_listings(local_listings(), parsed), 'index':index}, stream)
+                os.replace(path + '.new', path)
+            except OSError as exc:
+                print('Listing cache unavailable:', type(exc).__name__, file=sys.stderr)
+        print(json.dumps({'checked': now_ts, 'parsed': len(parsed), 'stock': sum(r['inStock'] for r in parsed),
+                          'missingVariants': missing,
+                          'missingSites': sorted(set(TEST_REQUIRED_SITES + ('JioMart',)) - {r['site'] for r in parsed}),
+                          'coverage': collections.Counter(':'.join((r['site'],r['model'],r['storage'])) for r in parsed),
+                          'offers': collections.Counter(r['offerStatus'] for r in parsed),
+                          'title': title, 'body': body}, ensure_ascii=False))
+        return
     if test_alert:
         for _ in range(3):
             if not missing_test_sites(parsed):
@@ -1020,10 +1176,12 @@ def main() -> None:
 
     print(
         f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
-        f"(Flipkart={fk_ok}/8 Samsung={sam_ok} VijaySales={vs_ok}/7 Amazon={amz_parsed}/5[in_stock={amz_ok}] "
+        f"(Flipkart={fk_ok} Samsung={sam_ok} VijaySales={vs_ok} Amazon={amz_parsed}[in_stock={amz_ok}] "
         f"Croma={croma_ok} Reliance={rd_ok} JioMart={jm_ok})"
     )
 
+    for row in parsed:
+        print('[coverage]', row['key'], row['model'], row['storage'], row['color'], row['offerStatus'], len(row['offers']))
     for model in ("S26 Ultra", "Z Fold8"):
         m_rows = [r for r in in_stock_rows if r["model"] == model]
         print(f"  [{model} < Rs. {fmt_inr(THRESHOLDS[model])}] in_stock={len(m_rows)}")
@@ -1037,6 +1195,9 @@ def main() -> None:
         return
 
     state = load_state()
+    index, missing = coverage_index(state.get('index', {}), parsed)
+    for key in missing:
+        print('[MISS] previous variant', key, *index[key])
     old_state_json = json.dumps(state, sort_keys=True)
     buy_last = dict(state.get("buyZoneLastSent") or {})
 
@@ -1061,20 +1222,28 @@ def main() -> None:
 
     if hits:
         prefix = "[TEST] " if test_alert else ""
-        title, body = format_alert(hits, ist_str, prefix=prefix)
-        if test_alert:
-            title = f"[TEST] Alert check: {len(hits)} retailers"
-        best = hits[0]
-        push_ok = send_ntfy(title, body, click_url=best["url"], priority="urgent") if any(h["needPush"] for h in hits) else True
-        email_ok = send_gmail(title, body) if any(h["needEmail"] for h in hits) else True
-
-        if not test_alert and (push_ok or email_ok):
-            for h in hits:
-                buy_last[h["sig"]] = now_ts
+        for channel, flag in [('push', 'needPush'), ('email', 'needEmail')]:
+            pending = [h for h in hits if h[flag]]
+            while pending:
+                batch = pending[:]
+                title, body = format_alert(batch, ist_str, prefix)
+                while channel == 'push' and len(batch) > 1 and len(body.encode()) > 3900:
+                    batch.pop()
+                    title, body = format_alert(batch, ist_str, prefix)
+                if test_alert:
+                    title = f"[TEST] Alert check: {len(batch)} retailers"
+                sent = (send_ntfy(title, body, click_url=batch[0]['url'], priority='urgent')
+                        if channel == 'push' else send_gmail(title, body))
+                if sent and not test_alert:
+                    for h in batch:
+                        buy_last[h['sig'] + '|' + channel] = now_ts
+                pending = pending[len(batch):]
 
     buy_last = {k: v for k, v in buy_last.items() if (now_ts - int(v or 0)) < 7 * 86400}
 
     new_state = {
+        'index': index,
+        'listings': remember_listings(state.get('listings', []), parsed),
         "seen": {},
         "buyZoneLastSent": buy_last,
         "blindRuns": blind_runs,

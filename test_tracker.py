@@ -1,11 +1,122 @@
 import json
 import pathlib
 import unittest
+import contextlib
+import io
+from unittest.mock import patch
 
 import tracker
 
 
 class TestDirectTrackerRules(unittest.TestCase):
+    def test_missing_variants_are_visible_without_using_old_prices(self):
+        old = [{'key':'Croma:1', 'model':'S26 Ultra','storage':'512GB','color':'Black','listed':110000}]
+        index, missing = tracker.coverage_index({},old)
+        self.assertFalse(missing)
+        self.assertNotIn('listed',str(index))
+        again, missing = tracker.coverage_index(index,[])
+        self.assertEqual(again,index)
+        self.assertEqual(missing,['Croma:1'])
+    def test_local_lists_no_price_for_unverified_stock(self):
+        for site in ('JioMart','Reliance Digital'):
+            data={'items':[dict(name='Samsung Galaxy S26 Ultra 1TB, Violet',uid='123',slug='violet',
+                                price={'effective':{'min':119999}},sellable='false')]}
+            row, = tracker.parse_fynd_catalog(data,'S26 Ultra',site,'https://www.jiomart.com/product/',True)
+            self.assertFalse(row['inStock'])
+
+    def test_only_retailer_urls_can_enter_output(self):
+        row = dict(tracker.DIRECT_ITEMS[0],url='https://example.org/item')
+        self.assertFalse(tracker.retailer_url(row))
+        self.assertTrue(all(tracker.retailer_url(i) for i in tracker.DIRECT_ITEMS))
+    def test_cloud_channel_failures_are_independent(self):
+        row = dict(model='Z Fold8',site='Samsung.com',key='Samsung.com:abc',storage='1TB',pid='abc',
+                   listed=144999,eff=144999,offers=[],offerStatus='unverified',inStock=True,color='Cream',url='https://www.samsung.com/')
+        with patch.object(tracker.sys,'argv',['tracker.py']), patch.dict(tracker.os.environ,{'GMAIL_APP_PASSWORD':'fixture'},clear=True), \
+                patch.object(tracker,'collect_all_rows',return_value=[row]),patch.object(tracker,'load_state',return_value={}), \
+                patch.object(tracker,'send_ntfy',return_value=False),patch.object(tracker,'send_gmail',return_value=True), \
+                patch.object(tracker,'save_state') as save,contextlib.redirect_stdout(io.StringIO()):
+            tracker.main()
+        self.assertEqual(list(save.call_args.args[0]['buyZoneLastSent']),['Samsung.com:abc|144999|144999|email'])
+
+    def test_local_listing_cache_is_separate(self):
+        with patch.dict(tracker.os.environ,{'LOCAL_LISTINGS':'fixture.json'}), patch.object(tracker,'load_state',return_value={}), \
+                patch('builtins.open',unittest.mock.mock_open(read_data='[]')) as handle:
+            self.assertEqual(tracker.local_listings(), [])
+            self.assertEqual(handle.call_args.args[0], 'fixture.json')
+    def test_retain_direct_variants_without_prices(self):
+        item = dict(tracker.DIRECT_ITEMS[0], storage='512GB', eff=110000, inStock=True)
+        saved = tracker.remember_listings([], [item])
+        self.assertEqual(saved[0]['storage'], '512GB')
+        self.assertNotIn('eff', saved[0])
+        self.assertNotIn('inStock', saved[0])
+        self.assertEqual(saved, tracker.remember_listings(saved, []))
+        self.assertFalse(tracker.remember_listings([], [dict(item,url='https://example.com/phone')]))
+
+    def test_amazon_redirect(self):
+        page = '<span id="productTitle">Galaxy Z Fold8 512GB</span><input id="ASIN" value="B012345678">'
+        result = tracker.parse_amazon_html(page, 'Z Fold8', True)
+        self.assertEqual(result.get('selectedSku'), 'B012345678')
+    def test_local_run_never_sends_or_persists_and_reports_gaps(self):
+        row = dict(site='Flipkart', model='S26 Ultra', key='Flipkart:abc', pid='abc', storage='512GB',
+                   color='White', listed=123999, payable=123999, cashback=4000, eff=119999,
+                   offerStatus='verified', inStock=True, url='https://www.flipkart.com/')
+        out = io.StringIO()
+        with patch.object(tracker.sys, 'argv', ['tracker.py','--local']), patch.object(tracker,'collect_all_rows',return_value=[row]), \
+                patch.object(tracker,'send_ntfy') as push, patch.object(tracker,'send_gmail') as mail, \
+                patch.object(tracker,'save_state') as save, contextlib.redirect_stdout(out):
+            tracker.main()
+        for fn in (push, mail, save):
+            fn.assert_not_called()
+        result = json.loads(out.getvalue())
+        self.assertIn('512GB', result['body'])
+        self.assertIn('cashback Rs. 4,000', result['body'])
+        self.assertIn('Amazon.in',result.get('missingSites',[]))
+        self.assertEqual(result['coverage']['Flipkart:S26 Ultra:512GB'], 1)
+
+    def test_no_false_positive_on_conflicting_flipkart_stock(self):
+        product = {'@type':'Product','name':'Samsung Galaxy S26 Ultra 1TB',
+                   'offers':{'price':110000,'availability':'https://schema.org/OutOfStock'}}
+        page = '<script type="application/ld+json">'+json.dumps(product)+'</script>"text":"Buy now"'
+        self.assertFalse(tracker.parse_flipkart_html(page,'S26 Ultra',True)['inStock'])
+
+    def test_unknown_prices_do_not_use_recommendations(self):
+        product = {'@type':'Product','name':'Samsung Galaxy S26 Ultra 512GB'}
+        page = '<script type="application/ld+json">'+json.dumps(product)+'</script>"text":"Buy now" "text":"₹99,999"'
+        self.assertFalse(tracker.parse_flipkart_html(page,'S26 Ultra',True)['ok'])
+
+    def test_storage_and_variant(self):
+        for size in ('256GB', '512GB', '1TB'):
+            name = 'Galaxy S26 Ultra 12GB RAM ' + size
+            self.assertEqual(tracker.storage_of(name), size)
+            self.assertTrue(tracker.matches_variant('S26 Ultra', name))
+        for bad in ('S26 Ultra 256GB / 512GB', 'S26 Ultra case 1TB', 'S26 Ultra demo 512GB'):
+            self.assertFalse(tracker.matches_variant('S26 Ultra', bad))
+
+    def test_partial_delivery_retries_only_missing_channel(self):
+        row = dict(model='S26 Ultra', inStock=True, key='store:sku', listed=117999, eff=117999)
+        hit, = tracker.select_hits([row], {'store:sku|117999|117999|push': 9900}, 10000, True)
+        self.assertFalse(hit['needPush'])
+        self.assertTrue(hit['needEmail'])
+
+    def test_variant_catalogue(self):
+        p = {'code':'123','name':'Galaxy S26 Ultra 1 TB (Black)', 'price':{'value':185999},'stockFlag':True}
+        rows = tracker.parse_croma_search({'products':[p]},'S26 Ultra', all_sizes=True)
+        self.assertEqual(rows[0]['storage'], '1TB')
+
+    def test_unpriced_samsung_remains_visible(self):
+        data = {'@type':'ProductGroup','hasVariant':[{'sku':'SM-S948BZVQ','name':'Galaxy S26 Ultra 1 TB｜16 GB Violet'}]}
+        rows = tracker.parse_samsung_html('<script type="application/ld+json">'+json.dumps(data)+'</script>',
+                                          'S26 Ultra','SM-S948','https://www.samsung.com/in/',True)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]['inStock'])
+        self.assertEqual(rows[0]['listed'], 0)
+
+    def test_catalogue_page_requires_matching_product(self):
+        row = dict(site='Croma', pid='123', storage='1TB', model='S26 Ultra')
+        self.assertTrue(tracker.same_product(row, '<title>Samsung S26 Ultra 1 TB</title>123'))
+        self.assertFalse(tracker.same_product(row, '<title>Samsung S26 Ultra 256GB</title>123'))
+        self.assertFalse(tracker.same_product(row, '<title>Samsung S26 Ultra 1TB</title>456'))
+
     def test_no_buyhatke_references_in_tracker(self):
         src = pathlib.Path(tracker.__file__).read_text(encoding="utf-8")
         self.assertNotIn("buyhatke", src.lower())

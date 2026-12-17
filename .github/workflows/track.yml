@@ -1,10 +1,14 @@
-name: S26 Ultra & Z Fold8 256GB Direct Deal Tracker
+name: S26 Ultra & Z Fold8 Direct Deal Tracker
 
 on:
   schedule:
     - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: 'Verify listings without sending alerts or writing state'
+        type: boolean
+        default: false
       test_alert:
         description: 'Send a live test push/email using current lowest price'
         required: false
@@ -37,6 +41,7 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TEST_ALERT: ${{ inputs.test_alert || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: python3 tracker.py
 
       - name: Persist dedup state (only if changed)
