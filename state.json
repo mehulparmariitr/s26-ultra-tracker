@@ -13,6 +13,11 @@
       "512GB",
       "White"
     ],
+    "Amazon.in:B0GL8G49LV": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
     "Amazon.in:B0GL8GXNTS": [
       "S26 Ultra",
       "512GB",
@@ -585,6 +590,14 @@
       "site": "Amazon.in",
       "storage": "512GB",
       "url": "https://www.amazon.in/dp/B0GL8BNV58"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "B0GL8G49LV",
+      "site": "Amazon.in",
+      "storage": "256GB",
+      "url": "https://www.amazon.in/dp/B0GL8G49LV"
     },
     {
       "color": "Sky Blue",
