@@ -1,0 +1,11 @@
+# Direct retailer offer coverage
+
+Both trackers cover new Indian Galaxy S26 Ultra and standard Galaxy Z Fold8 models in every colour and storage size, including 256 GB, 512 GB and 1 TB where sold. Alert strictly below ₹1,20,000 and ₹1,45,000 respectively. These limits supersede the December 12 design.
+
+Use Flipkart, Amazon India, Samsung India, Croma, Reliance Digital, Vijay Sales and JioMart directly. Combine known listings with retailer catalogue and variant links, deduplicate by retailer and SKU, and verify model, capacity, condition, seller where shown and stock on the selected listing. Keep known listings through discovery failures. Retry transient failures within the run budget. Record coverage by retailer and variant, distinguishing unavailable, blocked, unparsed, incomplete offers and verified results. Preserve silent health checks.
+
+Extract public card offers, coupons, instant savings, cashback, coin terms and mandatory fees per listing. Record issuer, card type, minimum spend, cap, validity, restrictions and evidence. Compare eligible payment options separately. Combine discounts only with explicit same-listing compatibility; never subtract an advertised effective-price saving twice. Exclude exchange, EMI, first-purchase, corporate and unrelated future purchases. Show account-dependent credits and unknown fees separately; never assume a balance or label an estimate as a verified checkout total.
+
+Show amount payable including known fees, later cashback, net cost, eligibility, variant and link. Keep the five-minute cloud and hourly local schedules, separate existing notification channels and repeat suppression per variant. Check each channel independently so one delivery failure cannot suppress the other.
+
+Run equivalent cases in both trackers for all seven retailers, including mixed variants, missing offer data, blocked requests, card caps, incompatible offers, fees, strict threshold boundaries and the December 5 overlap (₹1,31,999 less ₹11,000 and ₹9,000 plus ₹865 less 60 verified coins = ₹1,12,804 payable; ₹4,000 cashback gives ₹1,08,804 net). Verify with live notification-free runs, compare discovered and expected listings, and read back both deployed configurations. Report unverified paths explicitly.
