@@ -68,6 +68,7 @@ class TestDirectTrackerRules(unittest.TestCase):
         for fn in (push, mail, save):
             fn.assert_not_called()
         result = json.loads(out.getvalue())
+        self.assertEqual(result['lowest']['S26 Ultra'], ['Flipkart', 'White', '512GB', 119999])
         self.assertIn('512GB', result['body'])
         self.assertIn('cashback Rs. 4,000', result['body'])
         self.assertIn('Amazon.in',result.get('missingSites',[]))

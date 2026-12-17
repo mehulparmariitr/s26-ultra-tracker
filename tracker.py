@@ -1116,6 +1116,10 @@ def main() -> None:
     if local:
         hits = select_hits(parsed, {}, now_ts, False)
         title, body = format_alert(hits, ist_str) if hits else ('', '')
+        lowest = {}
+        for r in sorted(parsed, key=lambda item: item['eff']):
+            if r['inStock'] and r['eff'] > 0:
+                lowest.setdefault(r['model'], [r['site'],r['color'],r['storage'],r['eff']])
         index, missing = coverage_index(local_cache().get('index', {}), parsed)
         path = os.environ.get('LOCAL_LISTINGS')
         if path and not dry_run:
@@ -1126,7 +1130,7 @@ def main() -> None:
             except OSError as exc:
                 print('Listing cache unavailable:', type(exc).__name__, file=sys.stderr)
         print(json.dumps({'checked': now_ts, 'parsed': len(parsed), 'stock': sum(r['inStock'] for r in parsed),
-                          'missingVariants': missing,
+                          'missingVariants': missing, 'lowest': lowest,
                           'missingSites': sorted(set(TEST_REQUIRED_SITES + ('JioMart',)) - {r['site'] for r in parsed}),
                           'coverage': collections.Counter(':'.join((r['site'],r['model'],r['storage'])) for r in parsed),
                           'offers': collections.Counter(r['offerStatus'] for r in parsed),
