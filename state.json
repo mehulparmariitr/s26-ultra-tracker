@@ -2,5 +2,918 @@
   "blindRuns": 0,
   "buyZoneLastSent": {},
   "healthAlerted": false,
+  "index": {
+    "Amazon.in:B0GL86QFC4": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Amazon.in:B0GL8BNV58": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Amazon.in:B0GL8GXNTS": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Amazon.in:B0H6WGB9CK": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Amazon.in:B0H6WHXZ6P": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Amazon.in:B0H6WN2VNW": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Croma:321491": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Croma:321494": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Croma:321497": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Croma:321501": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Croma:321503": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Croma:321505": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Croma:321506": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Croma:321507": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Croma:321508": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Croma:323569": [
+      "S26 Ultra",
+      "256GB",
+      "Silver Shadow"
+    ],
+    "Croma:323570": [
+      "S26 Ultra",
+      "256GB",
+      "Pink Gold"
+    ],
+    "Croma:325135": [
+      "Z Fold8",
+      "512GB",
+      "Graphite"
+    ],
+    "Croma:325137": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Croma:325138": [
+      "Z Fold8",
+      "1TB",
+      "Lavender"
+    ],
+    "Croma:325156": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Croma:325171": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Croma:325177": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Croma:325180": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Croma:327243": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Croma:327244": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Croma:327245": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Croma:327246": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Croma:327248": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Croma:327249": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Croma:327251": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Croma:327252": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Croma:327254": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Croma:327259": [
+      "S26 Ultra",
+      "256GB",
+      "Silver Shadow"
+    ],
+    "Croma:327260": [
+      "S26 Ultra",
+      "256GB",
+      "Pink Gold"
+    ],
+    "Flipkart:MOBHKGAPAUFFEHR5": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Flipkart:MOBHKGAPBMXRGGXZ": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Flipkart:MOBHKGAPGSJRTV6E": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Flipkart:MOBHKGAPHZHYA5GQ": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Flipkart:MOBHKGAPMASN63J5": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Flipkart:MOBHKGAPRHSYRRH4": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Flipkart:MOBHKGAPUGH5KGWK": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Flipkart:MOBHKGAPUXRHVXHZ": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Flipkart:MOBHKGAPVZXYFYD5": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Flipkart:MOBHQCHF5D4WAWH3": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Flipkart:MOBHQCHF8RX5PW2W": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Flipkart:MOBHQCHFJHDXUQQB": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Flipkart:MOBHQCHFQNXCWRM6": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Flipkart:MOBHZ7T3MPKXGDXJ": [
+      "S26 Ultra",
+      "256GB",
+      "Silver Shadow"
+    ],
+    "Flipkart:MOBHZUFN6JXQGQNM": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Flipkart:MOBHZUFNHS2KUXKV": [
+      "Z Fold8",
+      "1TB",
+      "Lavender"
+    ],
+    "Flipkart:MOBHZUFNJ9MSP3HW": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Flipkart:MOBHZUFNKRSAH3YA": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Flipkart:MOBHZUFNWGAXYWZ5": [
+      "Z Fold8",
+      "512GB",
+      "Graphite"
+    ],
+    "Flipkart:MOBHZUFNWRGWPBGU": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Flipkart:MOBHZUFNY5F7NZZY": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Reliance Digital:10131018": [
+      "S26 Ultra",
+      "256GB",
+      "Pink Gold"
+    ],
+    "Reliance Digital:10131019": [
+      "S26 Ultra",
+      "256GB",
+      "Silver Shadow"
+    ],
+    "Reliance Digital:10321899": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Reliance Digital:10321900": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Reliance Digital:10321901": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Reliance Digital:10321902": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Reliance Digital:10321903": [
+      "Z Fold8",
+      "512GB",
+      "Graphite"
+    ],
+    "Reliance Digital:10321904": [
+      "Z Fold8",
+      "1TB",
+      "Lavender"
+    ],
+    "Reliance Digital:10321905": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Reliance Digital:9959771": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Reliance Digital:9959774": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Reliance Digital:9959775": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Reliance Digital:9959778": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Reliance Digital:9959781": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Reliance Digital:9959784": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Reliance Digital:9959785": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Reliance Digital:9959789": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Reliance Digital:9959790": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Samsung.com:SM-F971BLVD": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Samsung.com:SM-F971BLVG": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Samsung.com:SM-F971BLVH": [
+      "Z Fold8",
+      "1TB",
+      "Lavender"
+    ],
+    "Samsung.com:SM-F971BZGD": [
+      "Z Fold8",
+      "256GB",
+      "Pistachio"
+    ],
+    "Samsung.com:SM-F971BZGG": [
+      "Z Fold8",
+      "512GB",
+      "Pistachio"
+    ],
+    "Samsung.com:SM-F971BZKD": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Samsung.com:SM-F971BZKG": [
+      "Z Fold8",
+      "512GB",
+      "Graphite"
+    ],
+    "Samsung.com:SM-F971BZWD": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Samsung.com:SM-F971BZWG": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Samsung.com:SM-S948BLBB": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Samsung.com:SM-S948BLBC": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Samsung.com:SM-S948BZDB": [
+      "S26 Ultra",
+      "256GB",
+      "Pink Gold"
+    ],
+    "Samsung.com:SM-S948BZDC": [
+      "S26 Ultra",
+      "512GB",
+      "Pink Gold"
+    ],
+    "Samsung.com:SM-S948BZKB": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Samsung.com:SM-S948BZKC": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Samsung.com:SM-S948BZSB": [
+      "S26 Ultra",
+      "256GB",
+      "Silver Shadow"
+    ],
+    "Samsung.com:SM-S948BZSC": [
+      "S26 Ultra",
+      "512GB",
+      "Silver Shadow"
+    ],
+    "Samsung.com:SM-S948BZSQ": [
+      "S26 Ultra",
+      "1TB",
+      "Silver Shadow"
+    ],
+    "Samsung.com:SM-S948BZVB": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Samsung.com:SM-S948BZVC": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Samsung.com:SM-S948BZVQ": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Samsung.com:SM-S948BZWB": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Samsung.com:SM-S948BZWC": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Vijay Sales:252440": [
+      "S26 Ultra",
+      "256GB",
+      "Sky Blue"
+    ],
+    "Vijay Sales:252441": [
+      "S26 Ultra",
+      "256GB",
+      "Black"
+    ],
+    "Vijay Sales:252442": [
+      "S26 Ultra",
+      "256GB",
+      "Cobalt Violet"
+    ],
+    "Vijay Sales:252443": [
+      "S26 Ultra",
+      "256GB",
+      "White"
+    ],
+    "Vijay Sales:252444": [
+      "S26 Ultra",
+      "512GB",
+      "Sky Blue"
+    ],
+    "Vijay Sales:252445": [
+      "S26 Ultra",
+      "512GB",
+      "Black"
+    ],
+    "Vijay Sales:252446": [
+      "S26 Ultra",
+      "512GB",
+      "Cobalt Violet"
+    ],
+    "Vijay Sales:252447": [
+      "S26 Ultra",
+      "512GB",
+      "White"
+    ],
+    "Vijay Sales:252448": [
+      "S26 Ultra",
+      "1TB",
+      "Cobalt Violet"
+    ],
+    "Vijay Sales:259585": [
+      "Z Fold8",
+      "256GB",
+      "Lavender"
+    ],
+    "Vijay Sales:259589": [
+      "Z Fold8",
+      "256GB",
+      "Graphite"
+    ],
+    "Vijay Sales:259590": [
+      "Z Fold8",
+      "256GB",
+      "Cream"
+    ],
+    "Vijay Sales:259599": [
+      "Z Fold8",
+      "512GB",
+      "Lavender"
+    ],
+    "Vijay Sales:259601": [
+      "Z Fold8",
+      "512GB",
+      "Graphite"
+    ],
+    "Vijay Sales:259602": [
+      "Z Fold8",
+      "512GB",
+      "Cream"
+    ],
+    "Vijay Sales:259603": [
+      "Z Fold8",
+      "1TB",
+      "Lavender"
+    ]
+  },
+  "listings": [
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "B0GL86QFC4",
+      "site": "Amazon.in",
+      "storage": "512GB",
+      "url": "https://www.amazon.in/dp/B0GL86QFC4"
+    },
+    {
+      "color": "White",
+      "model": "S26 Ultra",
+      "pid": "B0GL8BNV58",
+      "site": "Amazon.in",
+      "storage": "512GB",
+      "url": "https://www.amazon.in/dp/B0GL8BNV58"
+    },
+    {
+      "color": "Sky Blue",
+      "model": "S26 Ultra",
+      "pid": "B0GL8GXNTS",
+      "site": "Amazon.in",
+      "storage": "512GB",
+      "url": "https://www.amazon.in/dp/B0GL8GXNTS"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "B0H6WGB9CK",
+      "site": "Amazon.in",
+      "storage": "256GB",
+      "url": "https://www.amazon.in/dp/B0H6WGB9CK"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "B0H6WHXZ6P",
+      "site": "Amazon.in",
+      "storage": "512GB",
+      "url": "https://www.amazon.in/dp/B0H6WHXZ6P"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "B0H6WN2VNW",
+      "site": "Amazon.in",
+      "storage": "512GB",
+      "url": "https://www.amazon.in/dp/B0H6WN2VNW"
+    },
+    {
+      "color": "White",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPAUFFEHR5",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPAUFFEHR5"
+    },
+    {
+      "color": "Black",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPBMXRGGXZ",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-black-512-gb/p/itmf4799d3841c43?pid=MOBHKGAPBMXRGGXZ"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPGSJRTV6E",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-cobalt-violet-512-gb/p/itmf4799d3841c43?pid=MOBHKGAPGSJRTV6E"
+    },
+    {
+      "color": "Sky Blue",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPHZHYA5GQ",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-sky-blue-512-gb/p/itmf4799d3841c43?pid=MOBHKGAPHZHYA5GQ"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPMASN63J5",
+      "site": "Flipkart",
+      "storage": "1TB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-cobalt-violet-1024-gb/p/itmf4799d3841c43?pid=MOBHKGAPMASN63J5"
+    },
+    {
+      "color": "Black",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPRHSYRRH4",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPRHSYRRH4"
+    },
+    {
+      "color": "Sky Blue",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPUGH5KGWK",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUGH5KGWK"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPUXRHVXHZ",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUXRHVXHZ"
+    },
+    {
+      "color": "White",
+      "model": "S26 Ultra",
+      "pid": "MOBHKGAPVZXYFYD5",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-white-512-gb/p/itmf4799d3841c43?pid=MOBHKGAPVZXYFYD5"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "MOBHQCHF5D4WAWH3",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-snapdragon-lavender-256-gb/p/itmd9d0db9c8cd5d?pid=MOBHQCHF5D4WAWH3"
+    },
+    {
+      "color": "Graphite",
+      "model": "Z Fold8",
+      "pid": "MOBHQCHF8RX5PW2W",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-snapdragon-graphite-256-gb/p/itmd9d0db9c8cd5d?pid=MOBHQCHF8RX5PW2W"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "MOBHQCHFJHDXUQQB",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-snapdragon-cream-512-gb/p/itmd9d0db9c8cd5d?pid=MOBHQCHFJHDXUQQB"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "MOBHQCHFQNXCWRM6",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-snapdragon-cream-256-gb/p/itmd9d0db9c8cd5d?pid=MOBHQCHFQNXCWRM6"
+    },
+    {
+      "color": "Silver Shadow",
+      "model": "S26 Ultra",
+      "pid": "MOBHZ7T3MPKXGDXJ",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHZ7T3MPKXGDXJ"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFN6JXQGQNM",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-lavender-512-gb/p/itm604077a20c602?pid=MOBHZUFN6JXQGQNM"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNHS2KUXKV",
+      "site": "Flipkart",
+      "storage": "1TB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-lavender-1-tb/p/itm604077a20c602?pid=MOBHZUFNHS2KUXKV"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNJ9MSP3HW",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-cream-512-gb/p/itm604077a20c602?pid=MOBHZUFNJ9MSP3HW"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNKRSAH3YA",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNKRSAH3YA"
+    },
+    {
+      "color": "Graphite",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNWGAXYWZ5",
+      "site": "Flipkart",
+      "storage": "512GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-graphite-512-gb/p/itm604077a20c602?pid=MOBHZUFNWGAXYWZ5"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNWRGWPBGU",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNWRGWPBGU"
+    },
+    {
+      "color": "Graphite",
+      "model": "Z Fold8",
+      "pid": "MOBHZUFNY5F7NZZY",
+      "site": "Flipkart",
+      "storage": "256GB",
+      "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-graphite-256-gb/p/itm604077a20c602?pid=MOBHZUFNY5F7NZZY"
+    },
+    {
+      "color": "Sky Blue",
+      "model": "S26 Ultra",
+      "pid": "252440",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P252441/252440/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-sky-blue"
+    },
+    {
+      "color": "Black",
+      "model": "S26 Ultra",
+      "pid": "252441",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P252441/252441/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-black"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "252442",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P252441/252442/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-cobalt-violet"
+    },
+    {
+      "color": "White",
+      "model": "S26 Ultra",
+      "pid": "252443",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P252441/252443/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-white"
+    },
+    {
+      "color": "Sky Blue",
+      "model": "S26 Ultra",
+      "pid": "252444",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P252441/252444/samsung-galaxy-s26-ultra-5g-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-sky-blue"
+    },
+    {
+      "color": "Black",
+      "model": "S26 Ultra",
+      "pid": "252445",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P252441/252445/samsung-galaxy-s26-ultra-5g-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-black"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "252446",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P252441/252446/samsung-galaxy-s26-ultra-5g-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-cobalt-violet"
+    },
+    {
+      "color": "White",
+      "model": "S26 Ultra",
+      "pid": "252447",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P252441/252447/samsung-galaxy-s26-ultra-5g-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-white"
+    },
+    {
+      "color": "Cobalt Violet",
+      "model": "S26 Ultra",
+      "pid": "252448",
+      "site": "Vijay Sales",
+      "storage": "1TB",
+      "url": "https://www.vijaysales.com/p/P252441/252448/samsung-galaxy-s26-ultra-5g-16gb-ram-1tb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-cobalt-violet"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "259585",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P259585/259585/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-lavender"
+    },
+    {
+      "color": "Graphite",
+      "model": "Z Fold8",
+      "pid": "259589",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P259585/259589/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-graphite"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "259590",
+      "site": "Vijay Sales",
+      "storage": "256GB",
+      "url": "https://www.vijaysales.com/p/P259585/259590/samsung-galaxy-z-fold8-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-cream"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "259599",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P259585/259599/samsung-galaxy-z-fold8-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-lavender"
+    },
+    {
+      "color": "Graphite",
+      "model": "Z Fold8",
+      "pid": "259601",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P259585/259601/samsung-galaxy-z-fold8-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-graphite"
+    },
+    {
+      "color": "Cream",
+      "model": "Z Fold8",
+      "pid": "259602",
+      "site": "Vijay Sales",
+      "storage": "512GB",
+      "url": "https://www.vijaysales.com/p/P259585/259602/samsung-galaxy-z-fold8-12gb-ram-512gb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-cream"
+    },
+    {
+      "color": "Lavender",
+      "model": "Z Fold8",
+      "pid": "259603",
+      "site": "Vijay Sales",
+      "storage": "1TB",
+      "url": "https://www.vijaysales.com/p/P259585/259603/samsung-galaxy-z-fold8-16gb-ram-1tb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-lavender"
+    }
+  ],
   "seen": {}
 }
