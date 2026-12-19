@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.test_alert == 'true' && 18 || 5 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Chrome TLS client for Amazon.in
         run: python3 -m pip install -q curl_cffi
