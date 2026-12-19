@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tracker as t
+import offers
 
 
 class TestObservations(unittest.TestCase):
@@ -22,6 +23,7 @@ class TestObservations(unittest.TestCase):
         date = patch('offers._today', return_value=t.datetime.date(2026,12,19))
         date.start()
         self.addCleanup(date.stop)
+        self.jio = offers.enrich(self.jio, '')
 
     def run_cloud(self, snapshot, direct=(), mode='--json', dry=True):
         with patch.object(t.sys, 'argv', ['tracker.py', mode]), \
@@ -54,6 +56,8 @@ class TestObservations(unittest.TestCase):
     def test_expired_future_broken_and_duplicate_data_do_not_alert(self):
         payload = json.loads(self.snapshot(self.amazon))
         for raw in ['{', 'null', '[]', 'x'*50000, json.dumps(dict(payload, rows=[None])),
+                    json.dumps(dict(payload, version=True)),
+                    json.dumps(dict(payload, rows=[dict(self.amazon, unknownFees=['charge']), self.amazon])),
                     json.dumps(dict(payload, rows=payload['rows']*2)),
                     *(json.dumps(dict(payload, checked=x)) for x in [self.now-901, self.now+1, True, '0'])]:
             with self.subTest(raw=raw[:35]):
@@ -77,6 +81,46 @@ class TestObservations(unittest.TestCase):
                      dict(self.jio, catalogueTeaser=dict(self.jio['catalogueTeaser'], uid='123')),
                      dict(self.jio, catalogueTeaser=dict(self.jio['catalogueTeaser'], **{'teaser-tag-todate':'2026-01-01'}))):
             self.assertFalse(self.run_cloud(self.snapshot(seed))[0]['hits'])
+
+    def test_match_specific_coupon_not_bank_saving_and_price_fees_once(self):
+        bank = {'eligible':True, 'kind':'instant_bank','issuer':'HDFC Bank','amount':200}
+        expired = dict(self.jio['offers'][0], eligible=False, validity='2026-01-01')
+        row = dict(self.jio, offers=[bank, expired])
+        self.assertFalse(self.run_cloud(self.snapshot(row))[0]['hits'])
+        valid = offers.enrich(self.jio,'+₹99 Handling Fee')
+        result = self.run_cloud(self.snapshot(valid))[0]['hits'][0]
+        self.assertEqual(result['eff'],144999)
+        self.assertEqual(result['paymentOptions'][0]['net'],144999)
+        self.assertEqual(result['paymentOptions'][0]['fees'],99)
+
+    def test_fee_breakdown_and_unavailable(self):
+        result = self.run_cloud(self.snapshot(dict(self.amazon, listed=118000, fees=1200)))[0]['hits'][0]
+        self.assertEqual(result['paymentOptions'][0]['payable'],119200)
+        self.assertEqual(result['offerDesc'],'+Rs. 1,200 fees')
+        raw = self.snapshot(dict(self.amazon, listed=0, inStock=False, fees=500))
+        from observations import supplement
+        row, = supplement(raw, [], self.now,t.load_state()['index'],t.PRICE_BOUNDS)
+        self.assertEqual((row['payable'],row['eff'],row['fees']),(0,0,0))
+
+    def test_reject_unsupported_models_in_slug(self):
+        for term in ['ultra','refurbished','case-cover','512-gb']:
+            url = self.jio['url'].replace('12-gb-ram',term)
+            self.assertFalse(self.run_cloud(self.snapshot(dict(self.jio,url=url)))[0]['hits'])
+        url = self.jio['url'].replace('z-fold8-5g-256-gb','z-fold-8-1024-gb')
+        with patch.object(t, 'load_state', return_value={}):
+            self.assertTrue(self.run_cloud(self.snapshot(dict(self.jio,url=url,storage='1TB')))[0]['hits'])
+
+    def test_uses_seed_when_index_missing(self):
+        with patch.object(t, 'load_state',return_value={}):
+            self.assertEqual(self.run_cloud(self.snapshot(self.amazon))[0]['counts']['Amazon.in'],1)
+
+    def test_empty_scan_preserves_previous_observations(self):
+        import publish_observations as pub
+        with patch.object(t,'collect_all_rows',return_value=[]), patch.object(pub,'publish') as write:
+            with self.assertRaises(RuntimeError):
+                pub.scan('owner/phones')
+            write.assert_not_called()
+        self.assertTrue(Path(t.STATE_FILE).is_absolute())
 
     def test_private_fields_excluded_and_local_never_reimports(self):
         raw = self.snapshot(dict(self.amazon, html='raw-html', cookie='sensitive', eff=20000),

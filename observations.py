@@ -2,6 +2,9 @@
 import json
 import re
 
+from discovery import extract_storage, matches_model_name
+from offers import enrich, evaluate_pricing
+
 MAX_AGE = 15 * 60
 MAX_BYTES = 47000  # GitHub Actions configuration variables have a 48 KiB limit.
 SITES = ('Amazon.in', 'JioMart')
@@ -37,11 +40,16 @@ def _product(row):
     else:
         if not re.fullmatch(r'[0-9]{5,14}', pid):
             return None
-        model = {'S26 Ultra':'s26-ultra', 'Z Fold8':'z-fold8'}[item['model']]
-        capacity = item['storage'].lower().replace('gb','-gb').replace('tb','-tb')
+        model = {'S26 Ultra':'s26-ultra', 'Z Fold8':'z-fold-?8'}[item['model']]
         color = item['color'].lower().replace(' ', '-')
         if not re.fullmatch(r'https://www\.jiomart\.com/product/samsung-galaxy-' + model +
-                            r'-5g-' + capacity + r'-[a-z0-9-]{1,240}-' + color + r'-mobile-phone-[a-z0-9]+-' + pid, url):
+                            r'-[a-z0-9-]{1,240}-' + color + r'(?:-mobile-phone)?(?:-[a-z0-9]+)?-' + pid, url):
+            return None
+        title = url.rsplit('/', 1)[-1].replace('-', ' ')
+        sizes = re.findall(r'\b(?:(?:128|256|512|1024) ?gb|[12] ?tb)\b', title)
+        if len(sizes) != 1 or extract_storage(title) != item['storage'] or not matches_model_name(item['model'], title):
+            return None
+        if re.search(r'\b(?:imported|wide|fe|demo|pre owned)\b', title):
             return None
         # Carry only a public coupon with explicit terms, never a computed discount or page text.
         tag = row.get('catalogueTeaser')
@@ -60,9 +68,9 @@ def encode(rows, checked):
         if item is None or 'observedAt' in row:
             continue
         if 'catalogueTeaser' in item:
-            from offers import enrich
-            # An expired or conflicting detail-page offer must not be revived by the catalogue.
-            if enrich(item, '')['eff'] != row.get('eff') or not row.get('totalDisc'):
+            # Equal savings could be from a different offer. Require the exact eligible coupon.
+            coupons = [o for o in enrich(item, '')['offers'] if o['eligible'] and o['kind']=='coupon']
+            if len(coupons) != 1 or coupons[0] not in row.get('offers', []):
                 item.pop('catalogueTeaser')
         products.append(item)
     raw = json.dumps(dict(version=1, checked=checked, rows=products), separators=(',',':'))
@@ -73,14 +81,13 @@ def encode(rows, checked):
 
 def supplement(raw, direct, now, index, bounds):
     """Only fill missing keys. Direct stock, price and offer decisions stay together."""
-    from offers import enrich
     if not raw or len(raw) > MAX_BYTES:
         return []
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
         return []
-    if not isinstance(data, dict) or data.get('version') != 1 or not fresh(data.get('checked'), now):
+    if not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] != 1 or not fresh(data.get('checked'), now):
         return []
     checked = data['checked']
     if not isinstance(data.get('rows'),list):
@@ -88,14 +95,16 @@ def supplement(raw, direct, now, index, bounds):
     seen = {r['key'] for r in direct}
     added = {}
     for raw_row in data['rows']:
-        item = _product(raw_row)
-        if item is None:
+        if not isinstance(raw_row, dict) or raw_row.get('site') not in SITES or not isinstance(raw_row.get('pid'),str):
             continue
-        key = item['site'] + ':' + item['pid']
+        key = raw_row['site'] + ':' + raw_row['pid']
         if key in seen:
             added.pop(key, None)
             continue
         seen.add(key)
+        item = _product(raw_row)
+        if item is None:
+            continue
         variant = [item['model'], item['storage'], item['color']]
         if (key in index or item['site']=='Amazon.in') and index.get(key) != variant:
             continue
@@ -104,11 +113,10 @@ def supplement(raw, direct, now, index, bounds):
             continue
         fees = item['fees']
         row = enrich(item, '')
-        row.update(key=key, observedAt=checked, seller='', fees=fees,
+        row.update(key=key, observedAt=checked, seller='',
                    offerStatus='incomplete' if item['inStock'] else 'unavailable')
-        row['payable'] += fees
-        row['eff'] += fees
-        if fees:
-            row['offerDesc'] += f'; +Rs. {fees} fees'
+        if fees and item['inStock']:
+            row['offers'].append(dict(kind='fee', title='Mandatory fees', eligible=True, amount=fees))
+            row.update(evaluate_pricing(row['listed'], row['offers']))
         added[key] = row
     return list(added.values())

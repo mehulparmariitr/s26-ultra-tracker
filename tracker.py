@@ -104,7 +104,7 @@ JIOMART_QUERIES = [
     {"model": "Z Fold8", "query": "Samsung Galaxy Z Fold8 256 GB"},
 ]
 
-STATE_FILE = "state.json"
+STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'state.json')
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 BUY_ZONE_REPEAT_SEC = 55 * 60
 
@@ -1341,7 +1341,11 @@ def main() -> None:
     now_ts = int(time.time())
     raw = os.environ.get('TRACKER_OBSERVATIONS')
     if raw and not test_alert:
-        extra = observations.supplement(raw, direct, now_ts, load_state().get('index', {}), PRICE_BOUNDS)
+        known = dict(load_state().get('index', {}))
+        for seed in DIRECT_ITEMS:
+            if seed['site'] == 'Amazon.in':
+                known['Amazon.in:' + seed['pid']] = [seed['model'], seed.get('storage','256GB'), seed['color']]
+        extra = observations.supplement(raw, direct, now_ts, known, PRICE_BOUNDS)
         parsed = direct + extra
         if not json_mode:
             for site in observations.SITES:

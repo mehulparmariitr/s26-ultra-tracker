@@ -41,6 +41,8 @@ def scan(repo):
     if not observations.fresh(checked, int(time.time())):
         raise RuntimeError('Scan expired before publication')
     counts = collections.Counter(r['site'] for r in json.loads(raw)['rows'])
+    if not counts:
+        raise RuntimeError('No usable observations; previous data will expire normally')
     print('Observed:', dict(counts), 'at', checked)
     if repo:
         publish(repo, raw)
