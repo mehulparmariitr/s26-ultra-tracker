@@ -60,6 +60,11 @@ BLOCKED_PATTERNS = [
     r"cf-browser-verification|cloudflare\s+ray\s+id",
 ]
 
+
+def blocked_page(html: str) -> bool:
+    return any(re.search(pat, html, re.I | re.S) for pat in BLOCKED_PATTERNS)
+
+
 NON_EMI_PAT = re.compile(
     r"\b(?:non[\s-]*emi|not\s+(?:valid|applicable)\s+on\s+emi|exclud(?:ing|es)\s+emi|full\s+swipe)\b",
     re.I,
@@ -743,6 +748,8 @@ def _parse_flipkart_nep_pill(pill: dict[str, Any], listed: int) -> dict[str, Any
 
     full_text = " ".join(x for x in (title, sub_joined, disc_text, static_joined) if x)
     reason = _detect_exclusion(full_text)
+    if not reason and UNVERIFIED_ELIGIBILITY_PAT.search(full_text):
+        reason = 'unverified_terms'
     if reason:
         return _make_offer(kind='excluded',title=title,evidence=full_text,excluded_reason=reason)
     issuer = _detect_issuer(title) or _detect_issuer(" ".join(bank_providers)) or _detect_issuer(full_text) or title
@@ -1250,7 +1257,7 @@ def _extract_vijay_sales(html: str, listed: int, row: dict[str, Any]) -> tuple[l
         meta["incomplete"] = True
 
     # If Vijay Sales page has only empty dynamic deal shell (or coupon-only) and no bank offers -> incomplete
-    if not any(o["kind"] in ("instant_bank", "cashback", "excluded") for o in offers) and re.search(
+    if not any(o['eligible'] and o['kind'] in ('instant_bank', 'cashback') for o in offers) and re.search(
         r"product__price--deals|extradealsbtn", cleaned, re.I
     ):
         meta["incomplete"] = True
@@ -1426,13 +1433,11 @@ def _extract_generic_pdp_or_json(
             teaser_validity = fallback_todate
             if pid:
                 lb = cleaned.rfind("{", 0, tm.start())
-                rb = cleaned.find("}", tm.end())
-                parent = cleaned[lb:rb] if lb >= 0 and rb > lb else ""
-                if not re.search(r'"(?:uid|sku|code)"\s*:\s*"?' + re.escape(pid) + r'\b', parent):
+                parent = _load_js_json(_extract_json_object(cleaned, lb)) if lb >= 0 else None
+                if not parent or pid not in {str(parent.get(k) or '') for k in ('uid','sku','code')}:
                     meta["incomplete"] = True
                     continue
-                date_match = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"', parent)
-                teaser_validity = date_match.group(1).strip() if date_match else ""
+                teaser_validity = str(parent.get('teaser-tag-todate') or '').strip()
             tval = tm.group(1).strip()
             if tval:
                 raw_teasers.append((tval, teaser_validity))
@@ -1477,8 +1482,8 @@ def _extract_generic_pdp_or_json(
         rd_teaser, rd_rec = _extract_rd_pg_offer(cleaned, pid)
         if rd_rec:
             meta["recognized"] = True
-            meta["incomplete"] = True
         if rd_teaser:
+            meta["incomplete"] = True
             offers.append(rd_teaser)
 
     # 2. Structured HTML offer containers (Croma .pdp-offers/.offer-card, RD .pdp-bank-offers, generic offer lists)
@@ -1559,10 +1564,8 @@ def extract_offers(
     if (html is None or (isinstance(html, str) and not html.strip())) and not has_jm_teaser:
         return [], {"status": "incomplete", "incomplete": True, "recognized": False}
 
-    if isinstance(html, str) and html.strip():
-        for pat in BLOCKED_PATTERNS:
-            if re.search(pat, html, re.I | re.S):
-                return [], {"status": "blocked", "incomplete": False, "recognized": False}
+    if isinstance(html, str) and blocked_page(html):
+        return [], {"status": "blocked", "incomplete": False, "recognized": False}
 
     if "flipkart" in site_norm:
         extracted, meta = _extract_flipkart(str(html), listed, row)
@@ -1582,7 +1585,7 @@ def extract_offers(
             offer["kind"] == "coupon"
             and (
                 bool(offer.get("cardType"))
-                or bool(re.search(r"\bselect\s+(?:bank|cards?)\b|\bbank\s+cards?\b", offer.get("evidence") or "", re.I))
+                or bool(re.search(r"\bselect(?:ed)?\s+(?:banks?|cards?)\b|\bbank\s+cards?\b", offer.get("evidence") or "", re.I))
             )
         )
         if offer["eligible"] and needs_issuer and offer.get("issuer") in ("", "Select Bank", None):
@@ -1670,12 +1673,14 @@ def evaluate_pricing(
     if applied_coins > 0 and account_credits:
         account_credits[0]["verifiedApplied"] = applied_coins
 
-    listing_offers = [
-        o for o in extracted if o["eligible"] and o["kind"] in ("coupon", "instant_saving") and (o.get("amount") or 0) > 0
-    ]
-    payment_offers = [
-        o for o in extracted if o["eligible"] and o["kind"] in ("instant_bank", "cashback") and (o.get("amount") or 0) > 0
-    ]
+    listing_offers, payment_offers = [], []
+    for offer in extracted:
+        if not offer['eligible'] or (offer.get('amount') or 0) <= 0:
+            continue
+        if offer['kind'] in ('instant_bank', 'cashback') or (offer['kind'] == 'coupon' and offer.get('issuer')):
+            payment_offers.append(offer)
+        elif offer['kind'] in ('coupon', 'instant_saving'):
+            listing_offers.append(offer)
 
     # Group payment-instrument offers by (issuer, cardType) so different cards are never stacked.
     by_instrument: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -1768,6 +1773,7 @@ def evaluate_pricing(
     if best["issuer"]:
         elig = f"{best['issuer']} {best['cardType']}".strip()
         desc_parts.append(f"[{elig}]")
+        desc_parts.extend(f'[{title}]' for title in best['appliedTitles'] if title.startswith('Coupon '))
     elif best["appliedTitles"]:
         desc_parts.append(f"[{', '.join(best['appliedTitles'])}]")
     if unknown_fees:

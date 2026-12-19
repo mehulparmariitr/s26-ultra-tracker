@@ -864,11 +864,11 @@ def direct_result(item, parsed, html):
     return apply_offers(row, html)
 
 
-def apply_offers(row, html):
+def apply_offers(row, html, *, catalogue_only=False):
     from offers import enrich
     base = dict(row, eff=row['listed'], totalDisc=0, payable=row['listed'], cashback=0,
                 offerDesc='', offers=[], offerStatus='unavailable' if not row['inStock'] else 'incomplete')
-    if html and row['inStock']:
+    if (html or catalogue_only) and row['inStock']:
         try:
             return enrich(dict(base), html)
         except Exception as exc:
@@ -1168,24 +1168,26 @@ def retailer_url(row):
 
 
 def catalogue_offers(row):
+    from offers import blocked_page
     if not row['inStock']:
         return dict(apply_offers(row, ''), offerStatus='unpriced' if not row['listed'] else 'unavailable')
     host = urllib.parse.urlsplit(row['url']).hostname
+    has_teaser = row['site'] == 'JioMart' and bool(row.get('catalogueTeaser'))
     if cffi_requests is None:
-        return apply_offers(row, '')
+        return apply_offers(row, '', catalogue_only=has_teaser)
     status = 'unparsed'
     try:
         resp = retry_get(cffi_requests.get, row['url'], impersonate='chrome', timeout=9)
         html = resp.text
-        if resp.status_code in (403, 429) or re.search(r'<title>[^<]*(Robot Check|Access Denied|Just a moment)',html,re.I):
+        if resp.status_code in (401, 403, 429) or blocked_page(html):
             status = 'blocked'
         elif resp.status_code == 200 and urllib.parse.urlsplit(resp.url).hostname == host and same_product(row, html):
             return apply_offers(row, html)
     except Exception as exc:
         print('[MISS]',row['key'],type(exc).__name__)
         status = 'incomplete'
-    if status != 'blocked' and row.get('catalogueTeaser'):
-        return apply_offers(row, row['catalogueTeaser'])
+    if status != 'blocked' and has_teaser:
+        return apply_offers(row, '', catalogue_only=True)
     return dict(apply_offers(row, ''), offerStatus=status)
 
 

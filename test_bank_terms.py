@@ -22,6 +22,42 @@ class TestBankOfferDetectionAndCatalogueTeaser(unittest.TestCase):
             response.status_code = 403
             blocked = tracker.catalogue_offers(row)
             self.assertEqual((blocked['eff'], blocked['offerStatus']), (146999, 'blocked'))
+            response.status_code = 200
+            response.text = '<title lang="en">Attention Required!</title>cf-browser-verification'
+            blocked = tracker.catalogue_offers(row)
+            self.assertEqual((blocked['eff'], blocked['offerStatus']), (146999, 'blocked'))
+            response.status_code, response.text = 404, ''
+            for modified in (dict(row, site='Croma'), dict(row, pid='')):
+                self.assertEqual(tracker.catalogue_offers(modified)['eff'], 146999)
+        with patch.object(tracker, 'cffi_requests', None):
+            self.assertEqual(tracker.catalogue_offers(row)['eff'], 146799)
+
+    def test_card_coupon_keeps_issuer_and_cannot_cross_banks(self):
+        row = dict(site='JioMart', pid='123', listed=125000,
+                   catalogueTeaser={'uid':'123', 'teaser-tag':'Apply HDFC5000|Get Flat Rs. 5,000 off on HDFC Bank Credit Card. Combinable with bank offer'})
+        html = '<div class="offer-card">Flat Rs. 4,000 instant discount on ICICI Bank Credit Card. Combinable with coupon.</div>'
+        result = offers.enrich(row, html)
+        self.assertEqual(result['eff'], 120000)
+        self.assertEqual(result['paymentOptions'][0]['issuer'], 'HDFC Bank')
+        self.assertIn('HDFC Bank Credit Card', result['offerDesc'])
+        self.assertIn('HDFC5000', result['offerDesc'])
+        self.assertEqual(offers.enrich(row, html.replace('ICICI', 'HDFC'))['eff'], 116000)
+
+    def test_teaser_expiry_after_nested_object_and_plural_banks(self):
+        row = dict(site='JioMart', pid='123', listed=120100)
+        tag = 'Apply JM10|Get 10% Upto Rs.200 off'
+        for data in [{'uid':'123','teaser-tag':tag,'nested':{'a':1},'teaser-tag-todate':'2026-12-01'},
+                     {'uid':'123','teaser-tag':tag+' on select banks'}]:
+            self.assertEqual(offers.enrich(row, json.dumps(data))['eff'], 120100)
+
+    def test_restricted_flipkart_pill_and_incomplete_offer_status(self):
+        pill = dict(bankCardType='BANK_OFFER_PILL', offerTitle='HDFC Bank', discountedPriceText='₹5,000 off',
+                    staticData=[{'contentValue':'Valid for select users only on app only.'}])
+        self.assertFalse(offers._parse_flipkart_nep_pill(pill, 123000)['eligible'])
+        html = '<div class="product__price--deals"><div class="deals__panels--panel-card">Up to ₹7,000 instant discount on HDFC Bank Credit Card</div></div>'
+        self.assertEqual(offers.enrich(dict(site='Vijay Sales', listed=123000), html)['offerStatus'], 'incomplete')
+        html = '<script>{"productDetailsPage":{"product":{"uid":123,"_custom_meta":[]}}}</script><div class="offer-card">Flat Rs. 5,000 instant discount on HDFC Bank Credit Card.</div>'
+        self.assertEqual(offers.enrich(dict(site='Reliance Digital', pid='123', listed=123000), html)['offerStatus'], 'verified')
 
     def setUp(self):
         clock = patch.object(offers, "_today", return_value=datetime.date(2026, 12, 19), create=True)
