@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
+import observations
 
 try:
     from curl_cffi import requests as cffi_requests
@@ -997,6 +998,8 @@ def packaging_estimate(row):
 def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> list:
     hits = []
     for r in rows:
+        if 'observedAt' in r and not observations.fresh(r['observedAt'], now_ts):
+            continue
         if not r.get("inStock") or (r.get('unknownFees') and not packaging_estimate(r)):
             continue
         if not meets_threshold(r["model"], r["eff"]):
@@ -1072,6 +1075,8 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
             continue
         if h.get('offerStatus') and h['offerStatus'] != 'verified':
             o_tag += f", estimate: offers {h['offerStatus']}"
+        if 'observedAt' in h:
+            o_tag += ', local scan ' + datetime.datetime.fromtimestamp(h['observedAt'], IST).strftime('%d %b %H:%M IST')
         lines.append(
             f"- {h['model']} {h.get('storage','')} | {h['site']} {h['color']}{s_tag}: Rs. {fmt_inr(h['eff'])} eff "
             f"(pay Rs. {fmt_inr(h.get('payable', h['eff']))}, cashback Rs. {fmt_inr(h.get('cashback', 0))}) "
@@ -1238,18 +1243,21 @@ def local_listings():
     return remember_listings([], local_cache().get('listings', []))
 
 
-def collect_all_rows() -> list:
+def collect_all_rows(*, supplement_only=False) -> list:
     from discovery import discover
     rows = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
-        discovery = pool.submit(discover, DIRECT_ITEMS)
-        jobs = [pool.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES]
-        for fn, config in [(check_croma_queries, CROMA_QUERIES), (check_reliance_queries, RELIANCE_QUERIES),
-                           (check_jiomart_queries, JIOMART_QUERIES)]:
+        discovery = None if supplement_only else pool.submit(discover, DIRECT_ITEMS)
+        jobs = []
+        catalogues = [(check_jiomart_queries, JIOMART_QUERIES)]
+        if not supplement_only:
+            jobs.extend(pool.submit(check_samsung_page, cfg) for cfg in SAMSUNG_PAGES)
+            catalogues.extend([(check_croma_queries, CROMA_QUERIES), (check_reliance_queries, RELIANCE_QUERIES)])
+        for fn, config in catalogues:
             for cfg in config:
                 jobs.append(pool.submit(fn, list(size_queries([cfg]))))
         try:
-            items = discovery.result()
+            items = discovery.result() if discovery else []
         except Exception as exc:
             print('[MISS] discovery', type(exc).__name__)
             items = DIRECT_ITEMS
@@ -1257,6 +1265,8 @@ def collect_all_rows() -> list:
         known = {(i['site'], i['pid']): i for i in [*items, *retained] if retailer_url(i)}
         for seed in DIRECT_ITEMS:
             known[seed['site'],seed['pid']] = dict(seed, storage=seed.get('storage', '256GB'))
+        if supplement_only:
+            known = {k:v for k,v in known.items() if k[0]=='Amazon.in'}
         amazon = [i for i in known.values() if i['site'] == 'Amazon.in']
         direct = [pool.submit(check_amazon_items, amazon[n::3]) for n in range(3)]
         direct.extend(pool.submit(check_direct_item, it) for it in known.values() if it['site'] != 'Amazon.in')
@@ -1327,6 +1337,19 @@ def main() -> None:
             time.sleep(20)
             parsed = collect_all_rows()
 
+    direct = parsed
+    now_ts = int(time.time())
+    raw = os.environ.get('TRACKER_OBSERVATIONS')
+    if raw and not test_alert:
+        extra = observations.supplement(raw, direct, now_ts, load_state().get('index', {}), PRICE_BOUNDS)
+        parsed = direct + extra
+        if not json_mode:
+            for site in observations.SITES:
+                count = sum(r['site']==site for r in direct)
+                local_rows = [r for r in extra if r['site']==site]
+                age = f", age={now_ts-local_rows[0]['observedAt']}s" if local_rows else ''
+                print(f'[source] {site}: direct={count}, local={len(local_rows)}{age}')
+
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
     sam_ok = sum(1 for r in parsed if r["site"] == "Samsung.com")
@@ -1363,20 +1386,23 @@ def main() -> None:
         return
 
     print(
-        f"[{ist_str}] direct_parsed={len(parsed)} in_stock={len(in_stock_rows)} "
+        f"[{ist_str}] direct_parsed={len(direct)} combined={len(parsed)} in_stock={len(in_stock_rows)} "
         f"(Flipkart={fk_ok} Samsung={sam_ok} VijaySales={vs_ok} Amazon={amz_parsed}[in_stock={amz_ok}] "
         f"Croma={croma_ok} Reliance={rd_ok} JioMart={jm_ok})"
     )
 
     report_coverage(parsed)
     for row in parsed:
-        print('[coverage]', row['key'], row['model'], row['storage'], row['color'], row['offerStatus'], len(row['offers']))
+        print('[coverage]', row['key'], row['model'], row['storage'], row['color'], row['offerStatus'], len(row['offers']),
+              'local' if 'observedAt' in row else 'direct')
     for model in ("S26 Ultra", "Z Fold8"):
         m_rows = [r for r in in_stock_rows if r["model"] == model]
         print(f"  [{model} < Rs. {fmt_inr(THRESHOLDS[model])}] in_stock={len(m_rows)}")
         for r in m_rows[:6]:
             s_tag = f" [{r['seller']}]" if r.get("seller") else ""
             o_tag = f", {r['offerDesc']}" if r.get("offerDesc") else ""
+            if 'observedAt' in r:
+                o_tag += ', local scan ' + datetime.datetime.fromtimestamp(r['observedAt'], IST).strftime('%H:%M IST')
             print(f"    {r['site']} {r['color']}{s_tag}: Rs. {fmt_inr(r['eff'])} eff (Listed Rs. {fmt_inr(r['listed'])}{o_tag})")
 
     if dry_run:

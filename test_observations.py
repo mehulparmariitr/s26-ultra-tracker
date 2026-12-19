@@ -1,0 +1,151 @@
+import contextlib
+import io
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import tracker as t
+
+
+class TestObservations(unittest.TestCase):
+    def setUp(self):
+        self.now = 1797689264
+        self.amazon = dict(next(it for it in t.DIRECT_ITEMS if it['pid']=='B0GL8G49LV'),
+                           storage='256GB', selectedSku='B0GL8G49LV', inStock=True, listed=119999,
+                           key='Amazon.in:B0GL8G49LV', fees=0, eff=119999, seller='private', offers=[])
+        self.jio = dict(site='JioMart', model='Z Fold8', color='Cream', storage='256GB',
+                        key='JioMart:135672494', pid='135672494', inStock=True, listed=145100,
+                        url='https://www.jiomart.com/product/samsung-galaxy-z-fold8-5g-256-gb-12-gb-ram-cream-mobile-phone-mrxfux-135672494',
+                        catalogueTeaser={'uid':'135672494', 'teaser-tag':'Apply JM10|Get 10% Upto Rs.200 off',
+                                         'teaser-tag-todate':'2026-12-31'}, eff=144900, totalDisc=200, offerStatus='incomplete')
+        date = patch('offers._today', return_value=t.datetime.date(2026,12,19))
+        date.start()
+        self.addCleanup(date.stop)
+
+    def run_cloud(self, snapshot, direct=(), mode='--json', dry=True):
+        with patch.object(t.sys, 'argv', ['tracker.py', mode]), \
+             patch.dict(t.os.environ, {'TRACKER_OBSERVATIONS': snapshot, 'DRY_RUN':str(dry)}, clear=True), \
+             patch.object(t.time, 'time', return_value=self.now), \
+             patch.object(t, 'collect_all_rows', return_value=list(direct)), \
+             patch.object(t, 'send_ntfy') as push, patch.object(t, 'send_gmail') as mail, \
+             patch.object(t, 'save_state') as save, contextlib.redirect_stdout(io.StringIO()) as out:
+            t.main()
+        if dry:
+            for call in (push, mail, save):
+                call.assert_not_called()
+        return (json.loads(out.getvalue()) if mode.startswith('--') else out.getvalue()), push
+
+    def snapshot(self, *rows):
+        from observations import encode
+        return encode(rows or [self.amazon, self.jio], self.now - 60)
+
+    def test_cloud_fills_missing_exact_variants_only(self):
+        raw = json.dumps({'version':1, 'checked':self.now-60, 'rows':[self.amazon]})
+        data, _ = self.run_cloud(raw)
+        self.assertEqual(data['counts']['Amazon.in'], 1)
+        direct = t.apply_offers(dict(self.amazon, inStock=False, listed=0), '')
+        data, _ = self.run_cloud(self.snapshot(), [direct])
+        self.assertEqual(data['counts']['Amazon.in'], 1)
+        self.assertEqual(data['counts']['AmazonInStock'], 0)
+        self.assertEqual([r['pid'] for r in data['hits']], ['135672494'])
+        self.assertEqual(data['hits'][0]['eff'], 144900)
+
+    def test_expired_future_broken_and_duplicate_data_do_not_alert(self):
+        payload = json.loads(self.snapshot(self.amazon))
+        for raw in ['{', 'null', '[]', 'x'*50000, json.dumps(dict(payload, rows=[None])),
+                    json.dumps(dict(payload, rows=payload['rows']*2)),
+                    *(json.dumps(dict(payload, checked=x)) for x in [self.now-901, self.now+1, True, '0'])]:
+            with self.subTest(raw=raw[:35]):
+                self.assertEqual(self.run_cloud(raw)[0]['parsedCount'], 0)
+
+    def test_rejects_wrong_product_and_ambiguous_stock(self):
+        for seed, edits in [(self.amazon, [dict(selectedSku='B0GL8FNY5G'), dict(pid='B0GL8FNY5G'),
+                                           dict(storage='1TB'), dict(color='Black'), dict(model='Z Fold8'),
+                                           dict(listed=0),dict(listed=1),dict(inStock='false'),dict(fees=-1)]),
+                            (self.jio, [dict(url=self.jio['url']+'1'), dict(storage='512GB'), dict(color='Black'),
+                                        dict(url='https://www.jiomart.com/product/case-135672494')])]:
+            payload = json.loads(self.snapshot(seed))
+            for edit in edits:
+                with self.subTest(edit=edit):
+                    raw = json.dumps(dict(payload, rows=[dict(payload['rows'][0], **edit)]))
+                    self.assertEqual(self.run_cloud(raw)[0]['parsedCount'], 0)
+
+    def test_limit_fees_and_stock(self):
+        for seed in (dict(self.amazon, fees=1), dict(self.amazon, inStock=False, listed=0),
+                     dict(self.amazon, unknownFees=['charge']), dict(self.jio, offerStatus='blocked'),
+                     dict(self.jio, catalogueTeaser=dict(self.jio['catalogueTeaser'], uid='123')),
+                     dict(self.jio, catalogueTeaser=dict(self.jio['catalogueTeaser'], **{'teaser-tag-todate':'2026-01-01'}))):
+            self.assertFalse(self.run_cloud(self.snapshot(seed))[0]['hits'])
+
+    def test_private_fields_excluded_and_local_never_reimports(self):
+        raw = self.snapshot(dict(self.amazon, html='raw-html', cookie='sensitive', eff=20000),
+                            dict(self.amazon, site='Flipkart'))
+        for value in ('private','raw-html','sensitive','20000','Flipkart'):
+            self.assertNotIn(value,raw)
+        data, _ = self.run_cloud(raw, mode='--local')
+        self.assertEqual(data['parsed'],0)
+        data, _ = self.run_cloud(raw)
+        self.assertEqual(data['hits'][0]['eff'],119999)
+
+    def test_source_time_dedup_and_dry_run(self):
+        raw = self.snapshot()
+        log, _ = self.run_cloud(raw, mode='cloud')
+        self.assertIn('direct_parsed=0', log)
+        self.assertIn('Amazon.in: direct=0, local=1',log)
+        self.assertIn('JioMart: direct=0, local=1',log)
+        self.assertIn('known fees=2',log)
+        _, push = self.run_cloud(raw, mode='cloud', dry=False)
+        push.assert_called_once()
+        self.assertIn('local scan',push.call_args.args[1])
+        self.assertIn('IST',push.call_args.args[1])
+        rows = self.run_cloud(raw)[0]['hits']
+        hits = t.select_hits(rows, {}, self.now, True)
+        sent = {r['sig']+'|push':self.now for r in hits}
+        self.assertFalse(t.select_hits(rows, sent, self.now+60, False))
+        self.assertFalse(t.select_hits(rows, {}, self.now+901, True))
+
+    def test_only_requested_retailers_are_scanned(self):
+        with patch.object(t, 'check_amazon_items', side_effect=lambda items:[]) as amazon, \
+             patch.object(t, 'check_jiomart_queries', return_value=[]) as jio, \
+             patch.object(t, 'check_direct_item') as other, patch.object(t, 'check_samsung_page') as samsung, \
+             patch.object(t, 'check_croma_queries') as croma, patch.object(t, 'check_reliance_queries') as reliance, \
+             patch('discovery.discover') as discovery, contextlib.redirect_stdout(io.StringIO()):
+            t.collect_all_rows(supplement_only=True)
+        for call in (discovery, other, samsung, croma, reliance):
+            call.assert_not_called()
+        self.assertTrue(amazon.called and jio.called)
+
+    def test_publish_requires_isolated_owner_and_readback(self):
+        import publish_observations as pub
+        payload = self.snapshot()
+        def cli(args, **kwargs):
+            profile = Path(kwargs['env']['GH_CONFIG_DIR']) / 'hosts.yml'
+            self.assertIn('user: owner',profile.read_text())
+            if 'user' in args:
+                return 'owner\n'
+            if 'set' in args:
+                self.assertEqual(kwargs['input'], payload)
+                self.assertIn('owner/phones',args)
+                return ''
+            return payload+'\n'
+        with patch.object(pub.subprocess, 'check_output', side_effect=cli) as gh:
+            pub.publish('owner/phones',payload)
+            self.assertEqual(gh.call_count,3)
+            self.assertFalse(Path(gh.call_args.kwargs['env']['GH_CONFIG_DIR']).exists())
+        with patch.object(pub.subprocess, 'check_output',return_value='different') as gh:
+            with self.assertRaises(RuntimeError):
+                pub.publish('owner/phones',payload)
+            self.assertEqual(gh.call_count,1)
+        with patch.object(pub.subprocess, 'check_output',side_effect=['owner','','wrong']):
+            with self.assertRaises(RuntimeError):
+                pub.publish('owner/phones',payload)
+
+    def test_expired_scan_cannot_be_published(self):
+        import publish_observations as pub
+        with patch.object(t, 'collect_all_rows', return_value=[self.amazon]), \
+             patch.object(pub.time, 'time',side_effect=[self.now,self.now+901]), \
+             patch.object(pub,'publish') as write:
+            with self.assertRaises(RuntimeError):
+                pub.scan('owner/phones')
+            write.assert_not_called()
