@@ -35,6 +35,10 @@ jobs:
       - name: Install Chrome TLS client for Amazon.in
         run: python3 -m pip install -q curl_cffi
 
+      - name: Check price and alert rules without sending notifications
+        if: ${{ inputs.dry_run }}
+        run: python3 -B -m unittest discover -q
+
       - name: Run tracker
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}

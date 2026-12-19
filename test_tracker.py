@@ -9,6 +9,108 @@ import tracker
 
 
 class TestDirectTrackerRules(unittest.TestCase):
+    def test_jiomart_teaser_stays_with_exact_catalogue_item(self):
+        attrs = {'teaser-tag':'Apply JM10|Get 10% Upto Rs.200 off', 'teaser-tag-todate':'2026-12-31'}
+        item = dict(uid=123, name='Galaxy S26 Ultra 256 GB, White', sellable=True,
+                    price={'effective':{'min':129999}}, slug='white', attributes=attrs)
+        data = {'items':[item, dict(item, uid=124, attributes={})]}
+        a, b = tracker.parse_fynd_catalog(data, 'S26 Ultra', 'JioMart', 'https://www.jiomart.com/product/')
+        self.assertEqual(a['catalogueTeaser'], dict(attrs, uid='123'))
+        self.assertNotIn('catalogueTeaser', b)
+        self.assertNotIn('catalogueTeaser', tracker.parse_fynd_catalog(
+            data, 'S26 Ultra', 'Reliance Digital', 'https://www.reliancedigital.in/product/')[0])
+
+    def test_jiomart_denial_stops_remaining_size_requests(self):
+        with patch.object(tracker, 'cffi_requests') as client, contextlib.redirect_stdout(io.StringIO()) as log:
+            get = client.Session.return_value.get
+            get.return_value.status_code = 403
+            self.assertEqual(tracker.check_jiomart_queries(list(tracker.size_queries(tracker.JIOMART_QUERIES[:1]))), [])
+            self.assertEqual(get.call_count, 2)  # homepage and one catalogue request
+            self.assertIn('JioMart: http=403', log.getvalue())
+
+    def test_cloud_coverage_distinguishes_absent_and_incomplete(self):
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            tracker.report_coverage([self.packaging_row(), dict(self.packaging_row(), site='Amazon.in', inStock=False)])
+        self.assertIn('JioMart: no listings', log.getvalue())
+        self.assertNotIn('Amazon.in: no listings', log.getvalue())
+        self.assertIn('Flipkart: in stock=1, offers verified=0, packaging estimates=1', log.getvalue())
+
+    def test_dry_run_reports_fee_checks_without_writes(self):
+        row = self.packaging_row()
+        rows = [row, dict(row, unknownFees=[]), self.packaging_row(eff=120000)]
+        with patch.object(tracker.sys, 'argv', ['tracker.py']), \
+                patch.dict(tracker.os.environ, {'DRY_RUN':'true'}, clear=True), \
+                patch.object(tracker, 'collect_all_rows', return_value=rows), \
+                patch.object(tracker, 'save_state') as save, patch.object(tracker, 'send_ntfy') as push, \
+                patch.object(tracker, 'send_gmail') as mail, contextlib.redirect_stdout(io.StringIO()) as log:
+            tracker.main()
+        self.assertIn('below target before dedup: known fees=1, check fees=1', log.getvalue())
+        for call in (save, push, mail):
+            call.assert_not_called()
+
+    def packaging_row(self, model='S26 Ultra', eff=119799):
+        return dict(tracker.DIRECT_ITEMS[0], model=model, key='Flipkart:xyz', storage='256GB',
+                    listed=eff+3701, payable=eff+4000, cashback=4000, eff=eff, inStock=True,
+                    offers=[], offerStatus='incomplete', unknownFees=['Secured Packaging Fee'])
+
+    def test_packaging_estimate_is_distinct_and_strict(self):
+        for model, limit in tracker.THRESHOLDS.items():
+            row = self.packaging_row(model, limit-1)
+            hit, = tracker.select_hits([row], {}, 10000, True)
+            sent = {hit['sig']+'|push':9900, hit['sig']+'|email':9900}
+            self.assertFalse(tracker.select_hits([row], sent, 10000, True))
+            known, = tracker.select_hits([dict(row, unknownFees=[])], sent, 10000, True)
+            self.assertNotEqual(hit['sig'], known['sig'])
+            self.assertIn('Rs. 0', tracker.format_alert([hit], 'now')[1])
+            for change in (dict(eff=limit), dict(eff=limit+1), dict(eff=0), dict(inStock=False),
+                           dict(unknownFees=['Secured Packaging Fee', 'Other Fee']), dict(site='Croma')):
+                self.assertFalse(tracker.select_hits([dict(row, **change)], {}, 10000, True))
+
+    def test_packaging_estimate_preserves_payment_conditions(self):
+        row = self.packaging_row()
+        row['paymentOptions'] = [dict(label='Flipkart Axis Credit Card', fees=299, instantDisc=9000)]
+        row['listed'] += 9000
+        _, body = tracker.format_alert([row], 'now')
+        for text in ('Flipkart Axis Credit Card', 'fees Rs. 299', 'instant Rs. 9,000', '1,32,500'):
+            self.assertIn(text, body)
+
+    def test_packaging_estimate_delivery_and_json(self):
+        row = self.packaging_row()
+        for mode in ('--local', '--json', 'cloud'):
+            out = io.StringIO()
+            with patch.object(tracker.sys, 'argv', ['tracker.py', mode]), \
+                    patch.dict(tracker.os.environ, {'GMAIL_APP_PASSWORD':'fixture'}, clear=True), \
+                    patch.object(tracker, 'collect_all_rows', return_value=[row]), \
+                    patch.object(tracker, 'load_state', return_value={}), patch.object(tracker, 'save_state'), \
+                    patch.object(tracker, 'send_ntfy') as push, patch.object(tracker, 'send_gmail') as mail, \
+                    contextlib.redirect_stdout(out):
+                tracker.main()
+            if mode == 'cloud':
+                title, body = push.call_args.args
+                mail.assert_called_once_with(title, body)
+            else:
+                push.assert_not_called()
+                mail.assert_not_called()
+                data = json.loads(out.getvalue())
+                if mode == '--json':
+                    self.assertEqual(data['hits'], [])
+                    self.assertEqual(data['estimates'], [row])
+                    continue
+                title, body = data['title'], data['body']
+                self.assertEqual(len(data['signatures']), body.count('\n- '))
+            self.assertIn('Check fees', title)
+            for text in ('estimate', 'Secured Packaging Fee', 'Rs. 200', '1,23,799', 'cashback Rs. 4,000'):
+                self.assertIn(text, body)
+            self.assertNotIn('Direct Deal', body)
+
+    def test_flipkart_exact_product_links_and_identity(self):
+        for it in tracker.DIRECT_ITEMS:
+            if it['site']=='Flipkart' and it['color']!='Silver Shadow':
+                self.assertIn('-256-gb/p/itm', it['url'])
+                self.assertTrue(it['url'].endswith('?pid='+it['pid']))
+        self.assertIsNone(tracker.direct_result(tracker.DIRECT_ITEMS[0],
+            dict(selectedSku='', storage='256GB', listed=110000, inStock=True), ''))
+
     def test_unknown_mandatory_fee_suppresses_alert(self):
         row=dict(key='Flipkart:xyz',model='S26 Ultra',listed=123500,eff=119799,inStock=True,unknownFees=['Packaging'])
         self.assertFalse(tracker.select_hits([row],{},10000,True))

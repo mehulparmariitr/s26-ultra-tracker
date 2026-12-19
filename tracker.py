@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 from email.message import EmailMessage
 
@@ -47,15 +48,15 @@ PRICE_BOUNDS = {
 
 DIRECT_ITEMS = [
     # Flipkart — S26 Ultra 256GB
-    {"model": "S26 Ultra", "site": "Flipkart", "color": "Black", "pid": "MOBHKGAPRHSYRRH4", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPRHSYRRH4"},
-    {"model": "S26 Ultra", "site": "Flipkart", "color": "Cobalt Violet", "pid": "MOBHKGAPUXRHVXHZ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUXRHVXHZ"},
-    {"model": "S26 Ultra", "site": "Flipkart", "color": "White", "pid": "MOBHKGAPAUFFEHR5", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPAUFFEHR5"},
-    {"model": "S26 Ultra", "site": "Flipkart", "color": "Sky Blue", "pid": "MOBHKGAPUGH5KGWK", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHKGAPUGH5KGWK"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Black", "pid": "MOBHKGAPRHSYRRH4", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-black-256-gb/p/itmf4799d3841c43?pid=MOBHKGAPRHSYRRH4"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Cobalt Violet", "pid": "MOBHKGAPUXRHVXHZ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-cobalt-violet-256-gb/p/itmf4799d3841c43?pid=MOBHKGAPUXRHVXHZ"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "White", "pid": "MOBHKGAPAUFFEHR5", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-white-256-gb/p/itmf4799d3841c43?pid=MOBHKGAPAUFFEHR5"},
+    {"model": "S26 Ultra", "site": "Flipkart", "color": "Sky Blue", "pid": "MOBHKGAPUGH5KGWK", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g-sky-blue-256-gb/p/itmf4799d3841c43?pid=MOBHKGAPUGH5KGWK"},
     {"model": "S26 Ultra", "site": "Flipkart", "color": "Silver Shadow", "pid": "MOBHZ7T3MPKXGDXJ", "url": "https://www.flipkart.com/samsung-galaxy-s26-ultra-5g/p/itm?pid=MOBHZ7T3MPKXGDXJ"},
     # Flipkart — Z Fold8 256GB (standard)
     {"model": "Z Fold8", "site": "Flipkart", "color": "Graphite", "pid": "MOBHZUFNY5F7NZZY", "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-graphite-256-gb/p/itm604077a20c602?pid=MOBHZUFNY5F7NZZY"},
-    {"model": "Z Fold8", "site": "Flipkart", "color": "Cream", "pid": "MOBHZUFNKRSAH3YA", "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNKRSAH3YA"},
-    {"model": "Z Fold8", "site": "Flipkart", "color": "Lavender", "pid": "MOBHZUFNWRGWPBGU", "url": "https://www.flipkart.com/samsung/p/itm?pid=MOBHZUFNWRGWPBGU"},
+    {"model": "Z Fold8", "site": "Flipkart", "color": "Cream", "pid": "MOBHZUFNKRSAH3YA", "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-cream-256-gb/p/itm604077a20c602?pid=MOBHZUFNKRSAH3YA"},
+    {"model": "Z Fold8", "site": "Flipkart", "color": "Lavender", "pid": "MOBHZUFNWRGWPBGU", "url": "https://www.flipkart.com/samsung-galaxy-z-fold8-5g-lavender-256-gb/p/itm604077a20c602?pid=MOBHZUFNWRGWPBGU"},
     # Amazon.in — S26 Ultra 256GB
     {"model": "S26 Ultra", "site": "Amazon.in", "color": "Black", "pid": "B0GL8FNY5G", "url": "https://www.amazon.in/dp/B0GL8FNY5G"},
     {"model": "S26 Ultra", "site": "Amazon.in", "color": "Cobalt Violet", "pid": "B0GL8G49LV", "url": "https://www.amazon.in/dp/B0GL8G49LV"},
@@ -567,7 +568,7 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
         slug = str(it.get("slug") or "").strip().lstrip("/")
         url = f"{product_base_url}{slug}" if slug else product_base_url
         seen.add(uid)
-        rows.append({
+        row = {
             "model": model,
             "site": site,
             "storage": storage_of(name),
@@ -581,7 +582,12 @@ def parse_fynd_catalog(payload: dict, model: str, site: str, product_base_url: s
             "totalDisc": 0,
             "offerDesc": "",
             "eff": listed,
-        })
+        }
+        attrs = it.get('attributes')
+        if site == 'JioMart' and isinstance(attrs, dict) and attrs.get('teaser-tag'):
+            row['catalogueTeaser'] = {'uid': uid, 'teaser-tag': attrs['teaser-tag'],
+                                      'teaser-tag-todate': attrs.get('teaser-tag-todate', '')}
+        rows.append(row)
     return rows
 
 
@@ -712,11 +718,17 @@ def check_jiomart_queries(queries: list) -> list:
                         payload = json.loads(resp.read().decode("utf-8")) if code == 200 else None
                 if code != 200 or not isinstance(payload, dict):
                     print(f"  [MISS] {cfg['model']} | JioMart: http={code}")
+                    if code == 403:
+                        break
                     continue
                 rows = parse_fynd_catalog(payload, cfg["model"], "JioMart", "https://www.jiomart.com/product/", all_sizes=True)
                 if not rows:
                     print(f"  [MISS] {cfg['model']} | JioMart: 0 matching items")
                 out.extend(rows)
+            except urllib.error.HTTPError as exc:
+                print(f"  [MISS] {cfg['model']} | JioMart: http={exc.code}")
+                if exc.code == 403:
+                    break
             except Exception as e:
                 print(f"  [MISS] {cfg['model']} | JioMart: {str(e)[:60]}")
     finally:
@@ -764,6 +776,8 @@ def check_direct_item(it: dict, amz_cookie_jar: str = ""):
 
 
 def direct_result(item, parsed, html):
+    if item['site'] == 'Flipkart' and not parsed.get('selectedSku'):
+        return None
     if parsed.get('selectedSku') and parsed['selectedSku'] != item['pid']:
         print('[MISS] redirected SKU', item['pid'], parsed['selectedSku'])
         return None
@@ -874,14 +888,20 @@ def check_samsung_page(cfg: dict) -> list:
     return rows
 
 
+def packaging_estimate(row):
+    return row.get('site') == 'Flipkart' and row.get('unknownFees') == ['Secured Packaging Fee']
+
+
 def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> list:
     hits = []
     for r in rows:
-        if not r.get("inStock") or r.get('unknownFees'):
+        if not r.get("inStock") or (r.get('unknownFees') and not packaging_estimate(r)):
             continue
         if not meets_threshold(r["model"], r["eff"]):
             continue
         sig = f"{r['key']}|{r['listed']}|{r['eff']}"
+        if packaging_estimate(r):
+            sig += '|check-fees'
         def due(channel):
             return now_ts - int(buy_last.get(sig + '|' + channel, buy_last.get(sig, 0))) >= BUY_ZONE_REPEAT_SEC
         push, email = due('push'), has_gmail and due('email')
@@ -892,6 +912,18 @@ def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> lis
 
 
 TEST_REQUIRED_SITES = ("Flipkart", "Samsung.com", "Vijay Sales", "Amazon.in", "Croma", "Reliance Digital")
+
+
+def report_coverage(rows):
+    for site in TEST_REQUIRED_SITES + ('JioMart',):
+        listings = [r for r in rows if r['site'] == site]
+        if not listings:
+            print(f'::warning::{site}: no listings returned; price coverage unavailable')
+            continue
+        stock = [r for r in listings if r['inStock']]
+        verified = sum(r['offerStatus'] == 'verified' for r in stock)
+        print(f'[offers] {site}: in stock={len(stock)}, offers verified={verified}, '
+              f'packaging estimates={sum(map(packaging_estimate, stock))}')
 
 
 def missing_test_sites(rows: list) -> list:
@@ -914,11 +946,28 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
     best = hits[0]
     models = sorted({h["model"] for h in hits})
     header_model = " & ".join(models)
-    title = f"{prefix}{best['model']} {best.get('storage','')}: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
+    label = 'Check fees - estimate: ' if packaging_estimate(best) else ''
+    title = f"{prefix}{label}{best['model']} {best.get('storage','')}: Rs. {fmt_inr(best['eff'])} ({best['site']} {best['color']})"
     lines = []
     for h in hits:
         s_tag = f" [{h['seller']}]" if h.get("seller") else ""
         o_tag = f", {h['offerDesc']}" if h.get("offerDesc") else ""
+        if packaging_estimate(h):
+            room = THRESHOLDS[h['model']] - h['eff'] - 1
+            limit = f'max extra fees to stay below target: Rs. {fmt_inr(room)}' if room >= 0 else 'already over target'
+            option = (h.get('paymentOptions') or [{}])[0]
+            terms = [f"listed Rs. {fmt_inr(h['listed'])}"]
+            for field, name in [('instantDisc', 'instant'), ('coinDisc', 'verified coins'), ('fees', 'known fees')]:
+                if option.get(field):
+                    terms.append(f'{name} Rs. {fmt_inr(option[field])}')
+            if option.get('label'):
+                terms.append(option['label'])
+            lines.append(
+                f"- {h['model']} {h.get('storage','')} | {h['site']} {h['color']}{s_tag}: estimate before Secured Packaging Fee: "
+                f"Rs. {fmt_inr(h['eff'])} net (pay Rs. {fmt_inr(h['payable'])}, later cashback Rs. {fmt_inr(h['cashback'])}); "
+                f"{limit} ({', '.join(terms)}) | {h['url']}"
+            )
+            continue
         if h.get('offerStatus') and h['offerStatus'] != 'verified':
             o_tag += f", estimate: offers {h['offerStatus']}"
         lines.append(
@@ -926,7 +975,8 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
             f"(pay Rs. {fmt_inr(h.get('payable', h['eff']))}, cashback Rs. {fmt_inr(h.get('cashback', 0))}) "
             f"(Listed Rs. {fmt_inr(h['listed'])}{o_tag}) | {h['url']}"
         )
-    body = f"{prefix}{header_model} Direct Deal ({ist_str}) — verify eligibility and checkout-only fees.\n\n" + "\n".join(lines)
+    kind = 'Price Watch' if any(map(packaging_estimate, hits)) else 'Direct Deal'
+    body = f"{prefix}{header_model} {kind} ({ist_str}) — verify eligibility and checkout-only fees.\n\n" + "\n".join(lines)
     return title, body
 
 
@@ -1202,6 +1252,7 @@ def main() -> None:
             "lowestS26": lowest_s26,
             "lowestFold8": lowest_fold,
             "hits": hits_now,
+            "estimates": [r for r in in_stock_rows if packaging_estimate(r) and meets_threshold(r['model'], r['eff'])],
         }))
         return
 
@@ -1211,6 +1262,7 @@ def main() -> None:
         f"Croma={croma_ok} Reliance={rd_ok} JioMart={jm_ok})"
     )
 
+    report_coverage(parsed)
     for row in parsed:
         print('[coverage]', row['key'], row['model'], row['storage'], row['color'], row['offerStatus'], len(row['offers']))
     for model in ("S26 Ultra", "Z Fold8"):
@@ -1222,6 +1274,9 @@ def main() -> None:
             print(f"    {r['site']} {r['color']}{s_tag}: Rs. {fmt_inr(r['eff'])} eff (Listed Rs. {fmt_inr(r['listed'])}{o_tag})")
 
     if dry_run:
+        candidates = select_hits(in_stock_rows, {}, now_ts, False)
+        estimates = sum(map(packaging_estimate, candidates))
+        print(f'below target before dedup: known fees={len(candidates) - estimates}, check fees={estimates}')
         print("DRY_RUN=true: skipping state write and notifications")
         return
 
