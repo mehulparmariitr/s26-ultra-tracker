@@ -64,6 +64,12 @@ DIRECT_ITEMS = [
     {"model": "S26 Ultra", "site": "Amazon.in", "color": "White", "pid": "B0GL8H5TY1", "url": "https://www.amazon.in/dp/B0GL8H5TY1"},
     # Amazon.in — Z Fold8 256GB (standard)
     {"model": "Z Fold8", "site": "Amazon.in", "color": "Cream", "pid": "B0H6WGB9CK", "url": "https://www.amazon.in/dp/B0H6WGB9CK"},
+    {"model": "Z Fold8", "site": "Amazon.in", "color": "Graphite", "pid": "B0H6WG2Y85", "url": "https://www.amazon.in/dp/B0H6WG2Y85"},
+    {"model": "Z Fold8", "site": "Amazon.in", "color": "Lavender", "pid": "B0H6WRBKRC", "url": "https://www.amazon.in/dp/B0H6WRBKRC"},
+    # Amazon can omit these sizes from the product selector while unavailable.
+    {"model": "S26 Ultra", "site": "Amazon.in", "color": "Black", "storage": "512GB", "pid": "B0GL8GCDDP", "url": "https://www.amazon.in/dp/B0GL8GCDDP"},
+    {"model": "Z Fold8", "site": "Amazon.in", "color": "Graphite", "storage": "512GB", "pid": "B0H6WR62SV", "url": "https://www.amazon.in/dp/B0H6WR62SV"},
+    {"model": "Z Fold8", "site": "Amazon.in", "color": "Lavender", "storage": "1TB", "pid": "B0H6WLQJNS", "url": "https://www.amazon.in/dp/B0H6WLQJNS"},
     # Vijay Sales — S26 Ultra 256GB
     {"model": "S26 Ultra", "site": "Vijay Sales", "color": "Black", "pid": "252441", "url": "https://www.vijaysales.com/p/P252441/252441/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-black"},
     {"model": "S26 Ultra", "site": "Vijay Sales", "color": "Cobalt Violet", "pid": "252442", "url": "https://www.vijaysales.com/p/P252441/252442/samsung-galaxy-s26-ultra-5g-12gb-ram-256gb-storage-snapdragon-8-elite-gen-5-5000mah-battery-built-in-privacy-display-cobalt-violet"},
@@ -326,6 +332,76 @@ def _extract_amazon_box_amount(html: str, box_id: str) -> int:
     return val if 0 < val <= 30000 else 0
 
 
+def _extract_amazon_selected_asin(html: str) -> str:
+    m = (
+        re.search(r'<input[^>]*id="ASIN"[^>]*value="([A-Z0-9]{10})"', html)
+        or re.search(r'<input[^>]*value="([A-Z0-9]{10})"[^>]*id="ASIN"', html)
+        or re.search(r'"currentAsin"\s*:\s*"([A-Z0-9]{10})"', html)
+    )
+    return m.group(1) if m else ""
+
+
+def _amazon_color_matches(expected_color: str, asin: str, title: str) -> bool:
+    color = (expected_color or "").strip()
+    if not color or color.upper() == (asin or "").strip().upper():
+        return True
+    pat = r"\b" + r"\s+".join(re.escape(w) for w in color.split()) + r"\b"
+    return bool(re.search(pat, title, re.I))
+
+
+def parse_amazon_search_card(
+    html: str,
+    asin: str,
+    model: str,
+    expected_color: str = "",
+    expected_storage: str = "",
+    all_sizes: bool = True,
+) -> dict:
+    """A redirected product page can only be reconciled as explicitly unavailable."""
+    import html as html_lib
+    from discovery import amazon_search_cards
+
+    htitle_m = re.search(r"<title[^>]*>([^<]+)</title>", html, re.I)
+    htitle = re.sub(r"\s+", " ", html_lib.unescape(htitle_m.group(1))).strip() if htitle_m else ""
+    if re.search(r"Robot Check|Captcha|Access Denied|Sorry!\s*Something went wrong", htitle, re.I):
+        return {"ok": False, "diag": "search_blocked"}
+
+    match = next(((title, card) for sku, title, card in amazon_search_cards(html) if sku == asin), None)
+    if not match:
+        return {"ok": False, "diag": "asin_not_in_search"}
+    title, card = match
+
+    if not matches_variant(model, title, all_sizes):
+        return {"ok": False, "diag": "model_mismatch"}
+
+    storage = storage_of(title)
+    exp_storage = storage_of(expected_storage)
+    if exp_storage and storage != exp_storage:
+        return {"ok": False, "diag": "storage_mismatch"}
+
+    if not _amazon_color_matches(expected_color, asin, title):
+        return {"ok": False, "diag": "color_mismatch"}
+
+    card_txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(card))).strip()
+    is_unavail = bool(re.search(r"\b(?:Currently unavailable|Temporarily out of stock)\b", card_txt, re.I))
+    has_price = bool(re.search(r'class="[^"]*\ba-price-whole\b[^"]*"[^>]*>[0-9,]+', card, re.I))
+    has_cart = bool(re.search(r'name="submit\.addToCart"|aria-label="Add to cart"', card, re.I))
+    if is_unavail and not has_price and not has_cart:
+        return {
+            "ok": True,
+            "selectedSku": asin,
+            "storage": storage,
+            "inStock": False,
+            "listed": 0,
+            "totalDisc": 0,
+            "eff": 0,
+            "seller": "",
+            "offerDesc": "",
+            "diag": "search_unavailable",
+        }
+    return {"ok": False, "diag": "search_not_unavailable"}
+
+
 def parse_amazon_html(html: str, model: str, all_sizes=False) -> dict:
     lo, hi = PRICE_BOUNDS[model]
     title_m = re.search(r'id="productTitle"[^>]*>([^<]+)<', html)
@@ -336,8 +412,7 @@ def parse_amazon_html(html: str, model: str, all_sizes=False) -> dict:
         shown = title or f"page={htitle}"
         return {"ok": False, "inStock": False, "listed": 0, "totalDisc": 0, "eff": 0, "seller": "", "offerDesc": "", "diag": f"mismatch:{shown[:60]}"}
 
-    sku_match = re.search(r'<input[^>]*id="ASIN"[^>]*value="([A-Z0-9]{10})"', html)
-    sku = sku_match[1] if sku_match else ''
+    sku = _extract_amazon_selected_asin(html)
     has_buybox = bool(re.search(r'id="buy-now-button"|id="add-to-cart-button"', html))
     avail_idx = html.find('id="availability"')
     avail_txt = re.sub(r"<[^>]+>", " ", html[avail_idx:avail_idx + 500]) if avail_idx >= 0 else ""
@@ -776,7 +851,7 @@ def check_direct_item(it: dict, amz_cookie_jar: str = ""):
 
 
 def direct_result(item, parsed, html):
-    if item['site'] == 'Flipkart' and not parsed.get('selectedSku'):
+    if item['site'] in ('Flipkart', 'Amazon.in') and not parsed.get('selectedSku'):
         return None
     if parsed.get('selectedSku') and parsed['selectedSku'] != item['pid']:
         print('[MISS] redirected SKU', item['pid'], parsed['selectedSku'])
@@ -802,6 +877,7 @@ def apply_offers(row, html):
 
 
 def check_amazon_items(items: list) -> list:
+    from discovery import amazon_search_url
     if not items:
         return []
     out = []
@@ -819,6 +895,25 @@ def check_amazon_items(items: list) -> list:
             os.close(fd)
             warm_amazon_cookies(amz_cookie_jar)
 
+        def _fetch_amazon(url: str):
+            if sess is not None:
+                try:
+                    r = sess.get(
+                        url,
+                        headers={"Accept-Language": "en-IN,en;q=0.9", "Referer": "https://www.amazon.in/"},
+                        timeout=16,
+                    )
+                    return r.status_code, r.text, ""
+                except Exception as e:
+                    return 0, "", str(e)[:60]
+            return curl_get(
+                url,
+                timeout=16,
+                cookie_jar=amz_cookie_jar,
+                browser_nav=True,
+                referer="https://www.amazon.in/",
+            )
+
         for idx, it in enumerate(items):
             if idx > 0:
                 time.sleep(1.0)
@@ -827,28 +922,35 @@ def check_amazon_items(items: list) -> list:
             for attempt in range(2):
                 if attempt > 0:
                     time.sleep(2.5)
-                if sess is not None:
-                    try:
-                        r = sess.get(
-                            it["url"],
-                            headers={"Accept-Language": "en-IN,en;q=0.9", "Referer": "https://www.amazon.in/"},
-                            timeout=16,
-                        )
-                        code, html, err = r.status_code, r.text, ""
-                    except Exception as e:
-                        code, html, err = 0, "", str(e)[:60]
-                else:
-                    code, html, err = curl_get(
-                        it["url"],
-                        timeout=16,
-                        cookie_jar=amz_cookie_jar,
-                        browser_nav=True,
-                        referer="https://www.amazon.in/",
-                    )
+                code, html, err = _fetch_amazon(it["url"])
                 if code != 200 or not html:
                     last_diag = f"http={code} {err}".strip()
                     continue
                 parsed = parse_amazon_html(html, it["model"], True)
+                selected_asin = parsed.get("selectedSku") or _extract_amazon_selected_asin(html)
+                if selected_asin and selected_asin != it["pid"]:
+                    s_code, s_html, s_err = _fetch_amazon(amazon_search_url(it["pid"]))
+                    if s_code != 200 or not s_html:
+                        last_diag = f"redirected:{selected_asin} search_http={s_code} {s_err}".strip()
+                        continue
+                    card = parse_amazon_search_card(
+                        s_html,
+                        it["pid"],
+                        it["model"],
+                        expected_color=it.get("color", ""),
+                        expected_storage=it.get("storage", ""),
+                        all_sizes=True,
+                    )
+                    if card["ok"]:
+                        row = direct_result(it, card, "")
+                        if row:
+                            break
+                        last_diag = "redirected variant"
+                        break
+                    last_diag = f"redirected:{selected_asin} {card.get('diag', 'search_fail')}"
+                    if card.get("diag") == "search_blocked":
+                        continue
+                    break
                 if parsed["ok"]:
                     row = direct_result(it, parsed, html)
                     if not row:
@@ -1082,6 +1184,8 @@ def catalogue_offers(row):
     except Exception as exc:
         print('[MISS]',row['key'],type(exc).__name__)
         status = 'incomplete'
+    if status != 'blocked' and row.get('catalogueTeaser'):
+        return apply_offers(row, row['catalogueTeaser'])
     return dict(apply_offers(row, ''), offerStatus=status)
 
 
@@ -1150,7 +1254,7 @@ def collect_all_rows() -> list:
         retained = remember_listings(load_state().get('listings', []), local_listings())
         known = {(i['site'], i['pid']): i for i in [*items, *retained] if retailer_url(i)}
         for seed in DIRECT_ITEMS:
-            known[seed['site'],seed['pid']] = dict(seed, storage='256GB')
+            known[seed['site'],seed['pid']] = dict(seed, storage=seed.get('storage', '256GB'))
         amazon = [i for i in known.values() if i['site'] == 'Amazon.in']
         direct = [pool.submit(check_amazon_items, amazon[n::3]) for n in range(3)]
         direct.extend(pool.submit(check_direct_item, it) for it in known.values() if it['site'] != 'Amazon.in')

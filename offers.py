@@ -49,6 +49,7 @@ ISSUER_PATTERNS = [
     ("Canara Bank", r"\bcanara\s+bank\b"),
     ("AU Bank", r"\bau\s+(?:small\s+finance\s+)?bank\b"),
     ("DBS Bank", r"\bdbs(?:\s+bank)?\b"),
+    ("Punjab National Bank", r"\b(?:punjab\s+national\s+bank|pnb)\b"),
     ("Citi", r"\bciti(?:\s*bank)?\b"),
 ]
 
@@ -78,6 +79,11 @@ CORPORATE_PAT = re.compile(
 )
 FUTURE_PURCHASE_PAT = re.compile(
     r"\b(?:for\s+your\s+next\s+purchase|on\s+your\s+next\s+(?:order|purchase)|future\s+purchase|when\s+you\s+pair\s+with|earn\s+(?:up\s+to\s+)?(?:reward\s+points|₹\s*[0-9,]+\s*worth\s+reward\s+points))\b",
+    re.I,
+)
+UNVERIFIED_ELIGIBILITY_PAT = re.compile(
+    r"\b(?:select(?:ed)?\s+(?:users?|customers?|accounts?|members?)|eligible\s+(?:users?|customers?)|"
+    r"app[\s-]*only|only\s+on\s+(?:the\s+)?app|on\s+app\s+only|loyalty\s+members?|targeted\s+(?:users?|offers?))\b",
     re.I,
 )
 INCOMPATIBLE_PAT = re.compile(
@@ -212,7 +218,7 @@ def _detect_exclusion(text: str) -> str:
 
 def _extract_min_spend(text: str) -> int | None:
     m = re.search(
-        r"(?:min(?:imum)?\s*(?:txn|transaction|order|cart|purchase|spend)\s*(?:value|amount)?(?:\s*of)?|"
+        r"(?:min(?:imum)?\.?\s*(?:txn|transaction|order|cart|purchase|spend)\s*(?:value|amount)?(?:\s*of)?|"
         r"cart\s+value\s+above|orders?\s+(?:above|over))\s*[:\-]?\s*" + RUPEE_NUM,
         text,
         re.I,
@@ -406,6 +412,23 @@ def _parse_offer_clause(
             evidence=clean,
             eligible=False,
             excluded_reason=excl,
+            offer_id=offer_id,
+        )
+
+    if UNVERIFIED_ELIGIBILITY_PAT.search(clean):
+        restrictions.append("unverified eligibility restriction")
+        return _make_offer(
+            kind=default_kind,
+            title=f"{issuer or 'Unverified offer'} (unverified)".strip(),
+            issuer=issuer,
+            card_type=card_type,
+            amount=None,
+            min_spend=min_spend,
+            validity=validity,
+            restrictions=restrictions,
+            evidence=clean,
+            eligible=False,
+            excluded_reason="unverified_terms",
             offer_id=offer_id,
         )
 
@@ -1226,11 +1249,92 @@ def _extract_vijay_sales(html: str, listed: int, row: dict[str, Any]) -> tuple[l
     if any(f["amount"] is None for f in fees):
         meta["incomplete"] = True
 
-    # If Vijay Sales page has only empty dynamic deal shell and no active offers -> incomplete
-    if not any(o["kind"] != "fee" for o in offers) and re.search(r"product__price--deals|extradealsbtn", cleaned, re.I):
+    # If Vijay Sales page has only empty dynamic deal shell (or coupon-only) and no bank offers -> incomplete
+    if not any(o["kind"] in ("instant_bank", "cashback", "excluded") for o in offers) and re.search(
+        r"product__price--deals|extradealsbtn", cleaned, re.I
+    ):
         meta["incomplete"] = True
 
     return offers, meta
+
+
+def _load_js_json(raw: str | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    for candidate in (raw, re.sub(r":\s*undefined\b", ":null", raw)):
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return None
+
+
+def _extract_teaser_pairs_from_dict(obj: dict[str, Any]) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    top_todate = str(obj.get("teaser-tag-todate") or "").strip()
+    sources: list[dict[str, Any]] = [obj]
+    for sub_key in ("attributes", "_custom_json"):
+        sub = obj.get(sub_key)
+        if isinstance(sub, dict):
+            sources.append(sub)
+    for src in sources:
+        tval = str(src.get("teaser-tag") or "").strip()
+        if tval:
+            todate = str(src.get("teaser-tag-todate") or "").strip() or top_todate
+            out.append((tval, todate))
+    return out
+
+
+def _extract_rd_pg_offer(cleaned: str, pid: str) -> tuple[dict[str, Any] | None, bool]:
+    m = re.search(r'"productDetailsPage"\s*:\s*\{', cleaned)
+    if not m:
+        return None, False
+    pdp = _load_js_json(_extract_json_object(cleaned, m.end() - 1))
+    if not pdp:
+        return None, False
+    prod = pdp.get("product")
+    if not isinstance(prod, dict):
+        return None, True
+    if pid:
+        prod_ids = {
+            str(prod.get(k) or "").strip()
+            for k in ("uid", "sku", "code", "item_code")
+            if prod.get(k) is not None and str(prod.get(k)).strip()
+        }
+        if not prod_ids or pid not in prod_ids:
+            return None, True
+    cmeta = prod.get("_custom_meta")
+    if not isinstance(cmeta, list):
+        return None, True
+    for entry in cmeta:
+        if not isinstance(entry, dict) or entry.get("key") != "pg_offer":
+            continue
+        raw_val = entry.get("value")
+        pg = raw_val if isinstance(raw_val, dict) else _load_js_json(str(raw_val or ""))
+        if not isinstance(pg, dict):
+            continue
+        cap = _parse_int(pg.get("discount"))
+        if cap <= 0:
+            continue
+        bank_raw = str(pg.get("bank") or "").strip()
+        issuer = _detect_issuer(bank_raw) if bank_raw else ""
+        return (
+            _make_offer(
+                kind="instant_bank",
+                title=f"{issuer or 'Select Bank'} up to Rs. {fmt_inr(cap)} (unverified)",
+                issuer=issuer,
+                amount=None,
+                cap=cap,
+                restrictions=["Reliance Digital pg_offer summary without card/EMI/validity terms"],
+                evidence=f"pg_offer: {json.dumps(pg, ensure_ascii=False)}",
+                eligible=False,
+                excluded_reason="unverified_terms",
+            ),
+            True,
+        )
+    return None, True
 
 
 def _extract_generic_pdp_or_json(
@@ -1239,13 +1343,16 @@ def _extract_generic_pdp_or_json(
     """Shared structured + HTML extractor for Croma, Reliance Digital, and JioMart."""
     offers: list[dict[str, Any]] = []
     meta = {"incomplete": False, "recognized": False}
+    site_norm = (site or "").strip().lower()
+    pid = str(row.get("pid") or "").strip()
 
     # Handle dict payload (e.g. search/PDP JSON passed directly)
-    if isinstance(html, dict):
+    dict_payload = html if isinstance(html, dict) else None
+    if dict_payload is not None:
         meta["recognized"] = True
-        raw_str = json.dumps(html, ensure_ascii=False)
+        raw_str = json.dumps(dict_payload, ensure_ascii=False)
     else:
-        raw_str = str(html)
+        raw_str = str(html or "")
 
     cleaned = _strip_html_comments(raw_str)
 
@@ -1254,39 +1361,125 @@ def _extract_generic_pdp_or_json(
     if has_empty_fynd_promos:
         meta["recognized"] = True
 
-    # 1. JioMart / Fynd teaser-tag coupon: "Apply JM10|Get 10% Upto Rs.200 off"
-    teaser_validity = ""
-    tv_m = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"', cleaned)
-    if tv_m:
-        teaser_validity = tv_m.group(1).strip()
+    # 1. JioMart / Fynd teaser-tag coupons (from SKU-bound catalogueTeaser, product_details, or flat JSON)
+    raw_teasers: list[tuple[str, str]] = []
 
-    seen_teasers: set[str] = set()
-    for tm in re.finditer(r'"teaser-tag"\s*:\s*"([^"]+)"', cleaned):
+    if "jiomart" in site_norm and isinstance(row.get("catalogueTeaser"), dict):
+        ct = row["catalogueTeaser"]
         meta["recognized"] = True
-        if row.get('pid'):
-            parent = cleaned[cleaned.rfind('{',0,tm.start()):cleaned.find('}',tm.end())]
-            if not re.search(r'"(?:uid|sku|code)"\s*:\s*"?'+re.escape(str(row['pid']))+r'\b',parent):
-                meta['incomplete'] = True
+        ct_uid = str(ct.get("uid") or "").strip()
+        if not pid or not ct_uid or ct_uid != pid:
+            meta["incomplete"] = True
+        else:
+            ct_tag = str(ct.get("teaser-tag") or "").strip()
+            ct_todate = str(ct.get("teaser-tag-todate") or "").strip()
+            if ct_tag:
+                raw_teasers.append((ct_tag, ct_todate))
+            else:
+                meta["incomplete"] = True
+
+    covered_spans: list[tuple[int, int]] = []
+    if dict_payload is not None:
+        if pid:
+            d_ids = {
+                str(dict_payload.get(k) or "").strip()
+                for k in ("uid", "sku", "code")
+                if dict_payload.get(k) is not None and str(dict_payload.get(k)).strip()
+            }
+            if d_ids and pid not in d_ids:
+                meta["incomplete"] = True
+            elif d_ids:
+                raw_teasers.extend(_extract_teaser_pairs_from_dict(dict_payload))
+        else:
+            raw_teasers.extend(_extract_teaser_pairs_from_dict(dict_payload))
+    else:
+        for pd_m in re.finditer(r'"product_details"\s*:\s*\{', cleaned):
+            start = pd_m.end() - 1
+            raw_pd = _extract_json_object(cleaned, start)
+            if not raw_pd:
                 continue
-            date_match = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"',parent)
-            teaser_validity = date_match[1] if date_match else ''
-        tval = tm.group(1).strip()
-        if tval and tval not in seen_teasers:
-            seen_teasers.add(tval)
-            parts = [p.strip() for p in tval.split("|") if p.strip()]
-            code_m = re.search(r"\bApply\s+([A-Z0-9_-]{3,})\b", tval, re.I)
-            code = code_m.group(1) if code_m else ""
-            parsed = _parse_offer_clause(
-                " ".join(parts),
-                listed,
-                default_kind="coupon",
-                default_validity=teaser_validity,
-                offer_id=code,
-            )
-            if parsed:
-                if code:
-                    parsed["title"] = f"Coupon {code}"
-                offers.append(parsed)
+            covered_spans.append((start, start + len(raw_pd)))
+            pd_obj = _load_js_json(raw_pd)
+            if not pd_obj:
+                continue
+            meta["recognized"] = True
+            pd_ids = {
+                str(pd_obj.get(k) or "").strip()
+                for k in ("uid", "sku", "code")
+                if pd_obj.get(k) is not None and str(pd_obj.get(k)).strip()
+            }
+            if pid:
+                if not pd_ids or pid not in pd_ids:
+                    meta["incomplete"] = True
+                    continue
+            raw_teasers.extend(_extract_teaser_pairs_from_dict(pd_obj))
+
+        fallback_todate = ""
+        tv_m = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"', cleaned)
+        if tv_m:
+            fallback_todate = tv_m.group(1).strip()
+
+        for tm in re.finditer(r'"teaser-tag"\s*:\s*"([^"]+)"', cleaned):
+            if any(s <= tm.start() < e for s, e in covered_spans):
+                continue
+            meta["recognized"] = True
+            teaser_validity = fallback_todate
+            if pid:
+                lb = cleaned.rfind("{", 0, tm.start())
+                rb = cleaned.find("}", tm.end())
+                parent = cleaned[lb:rb] if lb >= 0 and rb > lb else ""
+                if not re.search(r'"(?:uid|sku|code)"\s*:\s*"?' + re.escape(pid) + r'\b', parent):
+                    meta["incomplete"] = True
+                    continue
+                date_match = re.search(r'"teaser-tag-todate"\s*:\s*"([^"]+)"', parent)
+                teaser_validity = date_match.group(1).strip() if date_match else ""
+            tval = tm.group(1).strip()
+            if tval:
+                raw_teasers.append((tval, teaser_validity))
+
+    # Deduplicate teaser candidates conservatively (never let an undated/active entry override an expired/invalid date)
+    merged_teasers: dict[str, tuple[str, str]] = {}
+    today = _today()
+    for tval, t_val_date in raw_teasers:
+        norm_key = re.sub(r"[\s|]+", " ", tval).strip().lower()
+        norm_key = re.sub(r"\bupto\b", "up to", norm_key)
+        norm_key = re.sub(r"\brs\.?\s*", "rs ", norm_key)
+        if norm_key not in merged_teasers:
+            merged_teasers[norm_key] = (tval, t_val_date)
+        else:
+            prev_tval, prev_date = merged_teasers[norm_key]
+            if not prev_date and t_val_date:
+                merged_teasers[norm_key] = (prev_tval, t_val_date)
+            elif prev_date and t_val_date and prev_date != t_val_date:
+                if _active(prev_date, today) and not _active(t_val_date, today):
+                    merged_teasers[norm_key] = (prev_tval, t_val_date)
+
+    for tval, teaser_validity in merged_teasers.values():
+        parts = [p.strip() for p in tval.split("|") if p.strip()]
+        code_m = re.search(r"\bApply\s+([A-Z0-9_-]{3,})\b", tval, re.I)
+        code = code_m.group(1) if code_m else ""
+        parsed = _parse_offer_clause(
+            " ".join(parts),
+            listed,
+            default_kind="coupon",
+            default_validity=teaser_validity,
+            offer_id=code,
+        )
+        if parsed:
+            if code and parsed["kind"] == "coupon":
+                parsed["title"] = f"Coupon {code}"
+            if parsed["excludedReason"] in ("unverified_terms", "unknown_issuer"):
+                meta["incomplete"] = True
+            offers.append(parsed)
+
+    # 1b. Reliance Digital main-product pg_offer summary teaser (never deducted; never from similar_compare_products)
+    if "reliance" in site_norm:
+        rd_teaser, rd_rec = _extract_rd_pg_offer(cleaned, pid)
+        if rd_rec:
+            meta["recognized"] = True
+            meta["incomplete"] = True
+        if rd_teaser:
+            offers.append(rd_teaser)
 
     # 2. Structured HTML offer containers (Croma .pdp-offers/.offer-card, RD .pdp-bank-offers, generic offer lists)
     container_pats = ['offer-card|bank-offer|pdp-offer|promo-card']
@@ -1317,12 +1510,19 @@ def _extract_generic_pdp_or_json(
     if any(f["amount"] is None for f in fees):
         meta["incomplete"] = True
 
-    # 4. Completeness check for Croma / Reliance Digital / JioMart
-    has_bank_offer = any(o["kind"] in ("instant_bank", "cashback") for o in offers)
-    if has_empty_fynd_promos and not has_bank_offer:
-        meta["incomplete"] = True
-    if not extracted_from_dom and not has_bank_offer and not seen_teasers:
-        if re.search(r"croma|reliancedigital|reliance\s+digital|jiomart|\"products\"|\"items\"|\"price\"", cleaned, re.I):
+    # 4. Completeness check for Croma / Reliance Digital / JioMart (coupon-only is never verified)
+    has_verified_bank_offer = any(
+        o["kind"] in ("instant_bank", "cashback") and o.get("excludedReason") != "unverified_terms"
+        for o in offers
+    )
+    if not has_verified_bank_offer:
+        if has_empty_fynd_promos or merged_teasers or extracted_from_dom or meta["recognized"]:
+            meta["incomplete"] = True
+        elif re.search(
+            r'croma|reliancedigital|reliance\s+digital|jiomart|"products"|"items"|"price"|"pdpReducer"|"storeoffer"|"sellingPrice"|"productDetailsPage"',
+            cleaned,
+            re.I,
+        ):
             meta["recognized"] = True
             meta["incomplete"] = True
 
@@ -1354,15 +1554,16 @@ def extract_offers(
     site: str, html: str | dict[str, Any] | None, row: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     listed = _parse_int(row.get("listed"))
-    if html is None or (isinstance(html, str) and not html.strip()):
+    site_norm = (site or "").strip().lower()
+    has_jm_teaser = "jiomart" in site_norm and isinstance(row.get("catalogueTeaser"), dict)
+    if (html is None or (isinstance(html, str) and not html.strip())) and not has_jm_teaser:
         return [], {"status": "incomplete", "incomplete": True, "recognized": False}
 
-    if isinstance(html, str):
+    if isinstance(html, str) and html.strip():
         for pat in BLOCKED_PATTERNS:
             if re.search(pat, html, re.I | re.S):
                 return [], {"status": "blocked", "incomplete": False, "recognized": False}
 
-    site_norm = (site or "").strip().lower()
     if "flipkart" in site_norm:
         extracted, meta = _extract_flipkart(str(html), listed, row)
     elif "amazon" in site_norm:
@@ -1372,18 +1573,27 @@ def extract_offers(
     elif "vijay" in site_norm:
         extracted, meta = _extract_vijay_sales(str(html), listed, row)
     else:
-        extracted, meta = _extract_generic_pdp_or_json(site, html, listed, row)
+        extracted, meta = _extract_generic_pdp_or_json(site, html if html is not None else "", listed, row)
 
     extracted = _dedupe_offers(extracted)
     today = _today()
     for offer in extracted:
-        if offer['eligible'] and offer['kind'] in ('instant_bank','cashback') and offer.get('issuer') in ('','Select Bank',None):
-            offer.update(eligible=False,excludedReason='unknown_issuer')
-            meta['incomplete'] = True
-        if offer['eligible'] and not _active(offer.get('validity'), today):
-            offer.update(eligible=False, excludedReason='outside_or_unknown_validity')
+        needs_issuer = offer["kind"] in ("instant_bank", "cashback") or (
+            offer["kind"] == "coupon"
+            and (
+                bool(offer.get("cardType"))
+                or bool(re.search(r"\bselect\s+(?:bank|cards?)\b|\bbank\s+cards?\b", offer.get("evidence") or "", re.I))
+            )
+        )
+        if offer["eligible"] and needs_issuer and offer.get("issuer") in ("", "Select Bank", None):
+            offer.update(eligible=False, excludedReason="unknown_issuer")
+            meta["incomplete"] = True
+        if offer["eligible"] and not _active(offer.get("validity"), today):
+            offer.update(eligible=False, excludedReason="outside_or_unknown_validity")
 
     if not extracted and not meta.get("recognized"):
+        if meta.get("incomplete"):
+            return [], {"status": "incomplete", **meta}
         return [], {"status": "unparsed", "incomplete": False, "recognized": False}
 
     status = "incomplete" if meta.get("incomplete") else "verified"

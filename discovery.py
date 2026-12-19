@@ -325,31 +325,49 @@ def parse_amazon_pdp_variants(html: str, model: str) -> list:
     return out
 
 
-def parse_amazon_search_html(html: str, model: str) -> list:
-    """Parse Amazon.in search result cards for matching ASINs across all storage sizes."""
-    if not html:
-        return []
-    out = []
-    seen = set()
-    parts = re.split(r'(?=<div[^>]+data-asin="B0[A-Z0-9]{8}"[^>]+data-component-type="s-search-result")', html)
-    for part in parts[1:]:
-        am = re.search(r'data-asin="(B0[A-Z0-9]{8})"', part)
-        if not am:
+def _extract_amazon_balanced_div(html: str, start: int) -> str:
+    depth = 0
+    for tm in re.finditer(r"<(/?)div\b", html[start:], re.I):
+        depth += -1 if tm.group(1) == "/" else 1
+        if depth == 0:
+            end_gt = html.find(">", start + tm.end())
+            return html[start : (end_gt + 1 if end_gt >= 0 else start + tm.end())]
+    return ""
+
+
+def amazon_search_url(query):
+    return f"https://www.amazon.in/s?k={urllib.parse.quote_plus(query)}&rh=p_n_availability%3A1318485031"
+
+
+def amazon_search_cards(html):
+    """Keep the title and availability within the same complete Amazon result."""
+    card_pat = re.compile(
+        r'<div\b(?=[^>]*\bdata-asin="(B0[A-Z0-9]{8})")(?=[^>]*\bdata-component-type="s-search-result")[^>]*>',
+        re.I,
+    )
+    for m in card_pat.finditer(html or ''):
+        asin = m.group(1).upper()
+        part = _extract_amazon_balanced_div(html, m.start())
+        if not part or card_pat.search(part, 1):
             continue
-        asin = am.group(1)
-        if asin in seen:
-            continue
-        aria_matches = re.findall(r'<h2[^>]*aria-label="([^"]+)"', part)
+        aria_matches = re.findall(r'<h2[^>]*aria-label="([^"]+)"', part, re.I)
         if aria_matches:
             title = html_lib.unescape(aria_matches[0])
         else:
             h2s = [
                 re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(x))).strip()
-                for x in re.findall(r"<h2[^>]*>([\s\S]*?)</h2>", part)
+                for x in re.findall(r"<h2[^>]*>([\s\S]*?)</h2>", part, re.I)
             ]
             title = max(h2s, key=len) if h2s else ""
-        title = re.sub(r"\s+", " ", title).strip()
-        if not matches_model_any_storage(model, title):
+        yield asin, re.sub(r"\s+", " ", title).strip(), part
+
+
+def parse_amazon_search_html(html: str, model: str) -> list:
+    """Parse Amazon.in search result cards for matching ASINs across all storage sizes."""
+    out = []
+    seen = set()
+    for asin, title, _ in amazon_search_cards(html):
+        if asin in seen or not matches_model_any_storage(model, title):
             continue
         color = _extract_amazon_color_from_title(title) or asin
         seen.add(asin)
@@ -615,7 +633,7 @@ def _discover_amazon(known_items: list, fetch_fn, sleep_fn, budget: _DiscoveryBu
             if not first_req:
                 _pace()
             first_req = False
-            s_url = f"https://www.amazon.in/s?k={urllib.parse.quote_plus(query)}"
+            s_url = amazon_search_url(query)
             code, body, _ = _fetch_with_retry(
                 fetch_fn,
                 s_url,
