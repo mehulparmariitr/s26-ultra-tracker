@@ -1443,6 +1443,11 @@ def main() -> None:
         for channel, flag in [('push', 'needPush'), ('email', 'needEmail')]:
             pending = [h for h in hits if h[flag]]
             while pending:
+                # A prior delivery can finish after the local observation expires.
+                send_time = int(time.time())
+                pending = [h for h in pending if 'observedAt' not in h or observations.fresh(h['observedAt'], send_time)]
+                if not pending:
+                    break
                 batch = pending[:]
                 title, body = format_alert(batch, ist_str, prefix)
                 while channel == 'push' and len(batch) > 1 and len(body.encode()) > 3900:

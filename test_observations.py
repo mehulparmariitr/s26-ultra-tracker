@@ -105,6 +105,25 @@ class TestObservations(unittest.TestCase):
         self.assertFalse(t.select_hits(rows, sent, self.now+60, False))
         self.assertFalse(t.select_hits(rows, {}, self.now+901, True))
 
+    def test_recheck_age_before_each_channel_and_keep_direct_hits(self):
+        raw = self.snapshot(self.amazon)
+        direct = dict(t.DIRECT_ITEMS[0], key='Flipkart:price', storage='256GB', listed=119800,
+                      eff=119800, inStock=True, offers=[], offerStatus='verified')
+        with patch.object(t.sys,'argv',['tracker.py']), patch.dict(t.os.environ,
+             {'TRACKER_OBSERVATIONS':raw, 'GMAIL_APP_PASSWORD':'fixture'},clear=True), \
+             patch.object(t, 'collect_all_rows',return_value=[direct]), \
+             patch.object(t.time,'time',return_value=self.now) as clock, \
+             patch.object(t, 'send_ntfy') as push, patch.object(t, 'send_gmail') as mail, \
+             patch.object(t, 'save_state'), contextlib.redirect_stdout(io.StringIO()):
+            def advance(*args, **kwargs):
+                clock.return_value += 900
+                return True
+            push.side_effect = advance
+            t.main()
+        self.assertIn('Amazon.in',push.call_args.args[1])
+        self.assertIn('Flipkart',mail.call_args.args[1])
+        self.assertNotIn('Amazon.in',mail.call_args.args[1])
+
     def test_only_requested_retailers_are_scanned(self):
         with patch.object(t, 'check_amazon_items', side_effect=lambda items:[]) as amazon, \
              patch.object(t, 'check_jiomart_queries', return_value=[]) as jio, \
