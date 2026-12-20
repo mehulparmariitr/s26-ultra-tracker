@@ -24,6 +24,11 @@ class TestObservations(unittest.TestCase):
         date.start()
         self.addCleanup(date.stop)
         self.jio = offers.enrich(self.jio, '')
+        # Keep variant validation, but never inherit prior deliveries from a live scan.
+        index = {r['key']: [r['model'], r['storage'], r['color']] for r in (self.amazon, self.jio)}
+        state = patch.object(t, 'load_state', return_value={'index': index})
+        state.start()
+        self.addCleanup(state.stop)
 
     def run_cloud(self, snapshot, direct=(), mode='--json', dry=True):
         with patch.object(t.sys, 'argv', ['tracker.py', mode]), \
