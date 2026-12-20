@@ -140,9 +140,13 @@ class TestObservations(unittest.TestCase):
         self.assertIn('JioMart: direct=0, local=1',log)
         self.assertIn('known fees=2',log)
         _, push = self.run_cloud(raw, mode='cloud', dry=False)
-        push.assert_called_once()
-        self.assertIn('local scan',push.call_args.args[1])
-        self.assertIn('IST',push.call_args.args[1])
+        self.assertEqual(push.call_count, 2)
+        for call in push.call_args_list:
+            self.assertIn('local scan', call.args[1])
+            self.assertIn('IST', call.args[1])
+        selling, = [call for call in push.call_args_list if 'Selling price' in call.args[0]]
+        self.assertIn('Amazon.in', selling.args[1])
+        self.assertNotIn('Z Fold8', selling.args[1])
         rows = self.run_cloud(raw)[0]['hits']
         hits = t.select_hits(rows, {}, self.now, True)
         sent = {r['sig']+'|push':self.now for r in hits}
@@ -164,7 +168,9 @@ class TestObservations(unittest.TestCase):
                 return True
             push.side_effect = advance
             t.main()
-        self.assertIn('Amazon.in',push.call_args.args[1])
+        self.assertEqual(push.call_count, 2)
+        self.assertIn('Amazon.in',push.call_args_list[0].args[1])
+        self.assertNotIn('Amazon.in',push.call_args_list[1].args[1])
         self.assertIn('Flipkart',mail.call_args.args[1])
         self.assertNotIn('Amazon.in',mail.call_args.args[1])
 

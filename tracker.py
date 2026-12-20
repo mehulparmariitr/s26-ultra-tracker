@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """24/7 direct retailer price tracker (India) for:
   - Samsung Galaxy S26 Ultra 5G: strictly effective < Rs. 1,20,000
+  - Separate cloud alert: S26 Ultra 256GB selling price <= Rs. 1,20,999
   - Samsung Galaxy Z Fold8 5G (standard): strictly effective < Rs. 1,45,000
 
 Checks 7 official retailer websites directly:
@@ -41,6 +42,8 @@ THRESHOLDS = {
     "S26 Ultra": 120000,
     "Z Fold8": 145000,
 }
+
+SELLING_LIMIT = 120999
 
 PRICE_BOUNDS = {
     "S26 Ultra": (80000, 210000),
@@ -1019,6 +1022,47 @@ def select_hits(rows: list, buy_last: dict, now_ts: int, has_gmail: bool) -> lis
 TEST_REQUIRED_SITES = ("Flipkart", "Samsung.com", "Vijay Sales", "Amazon.in", "Croma", "Reliance Digital")
 
 
+def selling_prices(rows, now_ts):
+    low, high = PRICE_BOUNDS['S26 Ultra']
+    priced = [r for r in rows if r['model'] == 'S26 Ultra' and r['storage'] == '256GB'
+              and r['inStock'] and low <= r['listed'] <= high
+              and ('observedAt' not in r or observations.fresh(r['observedAt'], now_ts))]
+    priced.sort(key=lambda r: (r['listed'], r['key']))
+    for site in TEST_REQUIRED_SITES + ('JioMart',):
+        prices = [r['listed'] for r in priced if r['site'] == site]
+        print(f"[selling] {site}: priced={len(prices)} lowest={min(prices, default='none')} "
+              f"matches={sum(p <= SELLING_LIMIT for p in prices)}")
+    return priced
+
+
+def select_selling_hits(priced, last_prices, has_gmail):
+    hits = []
+    for row in priced:
+        key, price = row['key'], row['listed']
+        # Only a confirmed higher price resets an unchanged alert across scan gaps.
+        if price > SELLING_LIMIT:
+            for channel in ('push', 'email'):
+                last_prices.pop(key + '|' + channel, None)
+            continue
+        push = last_prices.get(key + '|push') != price
+        email = has_gmail and last_prices.get(key + '|email') != price
+        if push or email:
+            hits.append(dict(row, sig=key, sentPrice=price, needPush=push, needEmail=email))
+    return hits
+
+
+def format_selling_alert(hits, ist_str):
+    best = hits[0]
+    title = f"Selling price: S26 Ultra 256GB Rs. {fmt_inr(best['listed'])} ({best['site']} {best['color']})"
+    lines = [f'S26 Ultra 256GB selling prices before bank offers, cashback, exchange and fees ({ist_str}):']
+    for row in hits:
+        source = ''
+        if 'observedAt' in row:
+            source = ', local scan ' + datetime.datetime.fromtimestamp(row['observedAt'], IST).strftime('%H:%M IST')
+        lines.append(f"- {row['site']} {row['color']}: Rs. {fmt_inr(row['listed'])}{source} | {row['url']}")
+    return title, '\n'.join(lines)
+
+
 def report_coverage(rows):
     for site in TEST_REQUIRED_SITES + ('JioMart',):
         listings = [r for r in rows if r['site'] == site]
@@ -1396,6 +1440,7 @@ def main() -> None:
     )
 
     report_coverage(parsed)
+    priced = selling_prices(parsed, now_ts)
     for row in parsed:
         print('[coverage]', row['key'], row['model'], row['storage'], row['color'], row['offerStatus'], len(row['offers']),
               'local' if 'observedAt' in row else 'direct')
@@ -1442,10 +1487,12 @@ def main() -> None:
                 priority="high",
             )
 
-    if hits:
-        prefix = "[TEST] " if test_alert else ""
+    last_prices = dict(state.get('sellingPricesSent') or {})
+    selling_hits = [] if test_alert else select_selling_hits(priced, last_prices, has_gmail)
+    for group, formatter, receipts in ((hits, format_alert, buy_last),
+                                       (selling_hits, format_selling_alert, last_prices)):
         for channel, flag in [('push', 'needPush'), ('email', 'needEmail')]:
-            pending = [h for h in hits if h[flag]]
+            pending = [h for h in group if h[flag]]
             while pending:
                 # A prior delivery can finish after the local observation expires.
                 send_time = int(time.time())
@@ -1453,17 +1500,18 @@ def main() -> None:
                 if not pending:
                     break
                 batch = pending[:]
-                title, body = format_alert(batch, ist_str, prefix)
+                title, body = formatter(batch, ist_str)
                 while channel == 'push' and len(batch) > 1 and len(body.encode()) > 3900:
                     batch.pop()
-                    title, body = format_alert(batch, ist_str, prefix)
+                    title, body = formatter(batch, ist_str)
                 if test_alert:
                     title = f"[TEST] Alert check: {len(batch)} retailers"
+                    body = '[TEST] ' + body
                 sent = (send_ntfy(title, body, click_url=batch[0]['url'], priority='urgent')
                         if channel == 'push' else send_gmail(title, body))
                 if sent and not test_alert:
                     for h in batch:
-                        buy_last[h['sig'] + '|' + channel] = now_ts
+                        receipts[h['sig'] + '|' + channel] = h.get('sentPrice', now_ts)
                 pending = pending[len(batch):]
 
     buy_last = {k: v for k, v in buy_last.items() if (now_ts - int(v or 0)) < 7 * 86400}
@@ -1476,6 +1524,8 @@ def main() -> None:
         "blindRuns": blind_runs,
         "healthAlerted": False,
     }
+    if last_prices:
+        new_state['sellingPricesSent'] = last_prices
     if not test_alert and json.dumps(new_state, sort_keys=True) != old_state_json:
         save_state(new_state)
         print("State updated")
