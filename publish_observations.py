@@ -1,4 +1,4 @@
-"""Refresh the tracker variable from direct Amazon and JioMart checks. Never send alerts."""
+"""Refresh the tracker variable from Amazon, JioMart and Flipkart. Never send alerts."""
 import argparse
 import collections
 import json

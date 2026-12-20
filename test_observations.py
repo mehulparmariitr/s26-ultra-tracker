@@ -180,15 +180,112 @@ class TestObservations(unittest.TestCase):
         self.assertNotIn('Amazon.in',mail.call_args.args[1])
 
     def test_only_requested_retailers_are_scanned(self):
-        with patch.object(t, 'check_amazon_items', side_effect=lambda items:[]) as amazon, \
+        saved = dict(t.DIRECT_ITEMS[0], pid='MOBHKGAPBMXRGGXZ', storage='512GB')
+        with patch.object(t, 'local_listings', return_value=[saved]), \
+             patch.object(t, 'check_amazon_items', side_effect=lambda items:[]) as amazon, \
              patch.object(t, 'check_jiomart_queries', return_value=[]) as jio, \
-             patch.object(t, 'check_direct_item') as other, patch.object(t, 'check_samsung_page') as samsung, \
+             patch.object(t, 'check_direct_item', return_value=None) as other, patch.object(t, 'check_samsung_page') as samsung, \
              patch.object(t, 'check_croma_queries') as croma, patch.object(t, 'check_reliance_queries') as reliance, \
              patch('discovery.discover') as discovery, contextlib.redirect_stdout(io.StringIO()):
             t.collect_all_rows(supplement_only=True)
-        for call in (discovery, other, samsung, croma, reliance):
+        for call in (discovery, samsung, croma, reliance):
             call.assert_not_called()
         self.assertTrue(amazon.called and jio.called)
+        items = [call.args[0] for call in other.call_args_list]
+        self.assertEqual({it['site'] for it in items}, {'Flipkart'})
+        self.assertEqual({it['model'] for it in items}, {'S26 Ultra', 'Z Fold8'})
+        self.assertIn(saved['pid'], {it['pid'] for it in items})
+
+    def flipkart(self, seed=0, listed=120999):
+        item = t.DIRECT_ITEMS[seed]
+        pill = dict(offerTitle='Flipkart Axis', discountedPriceText='₹4,000 off',
+                    offerSubTitleRC={'value':{'contentList':[{'contentValue':'Credit Card • Cashback'}]}})
+        grid = {'offerType':'PBO', 'bankOfferGrid':[{'value':pill}]}
+        widget = {'type':'ATLAS_NEP_V2', 'data':{'offers':[{'value':{'offerSummariesRC':[{'value':grid}]}}]}}
+        row = dict(item, key='Flipkart:'+item['pid'], selectedSku=item['pid'], storage='256GB',
+                   inStock=True, listed=listed, seller='private')
+        return t.apply_offers(row, '+₹299 Protect Promise Fee | +₹ Secured Packaging Fee ' + json.dumps(widget, ensure_ascii=False))
+
+    def test_flipkart_fills_missing_only_and_preserves_estimates_and_selling_alerts(self):
+        fk = self.flipkart()
+        raw = self.snapshot(dict(fk, eff=1, html='private', cookie='private'), self.amazon, self.jio)
+        self.assertNotIn('private', raw)
+        self.assertNotIn('"eff"', raw)
+        data, _ = self.run_cloud(raw)
+        self.assertEqual(data['counts']['Flipkart'], 1)
+        row, = data['estimates']
+        self.assertEqual((row['listed'], row['fees'], row['payable'], row['cashback'], row['eff']),
+                         (120999, 299, 121298, 4000, 117298))
+        self.assertEqual(row['unknownFees'], ['Secured Packaging Fee'])
+        _, push = self.run_cloud(self.snapshot(fk), mode='cloud', dry=False)
+        self.assertEqual(push.call_count, 2)
+        for call in push.call_args_list:
+            self.assertIn('local scan', call.args[1])
+        self.assertIn('Check fees', push.call_args_list[0].args[0])
+        self.assertIn('Selling price', push.call_args_list[1].args[0])
+        for direct in (dict(fk, inStock=False), self.flipkart(listed=139999)):
+            data, _ = self.run_cloud(raw, [direct])
+            self.assertEqual(data['counts']['Flipkart'], 1)
+            self.assertEqual(data['estimates'], [])
+
+    def test_flipkart_preserves_compatible_discounts_and_known_fees_for_fold(self):
+        fk = self.flipkart(5, 149999)
+        card = next(o for o in fk['offers'] if o['kind']=='cashback')
+        instant = dict(card, kind='instant_bank', amount=9000, cap=9000, compatibleWith=['cashback'])
+        fk.update(fees=865, unknownFees=[], offers=[card, instant, dict(instant, amount=30000, eligible=False)])
+        data, _ = self.run_cloud(self.snapshot(fk))
+        row, = data['hits']
+        self.assertEqual((row['model'],row['payable'],row['eff']), ('Z Fold8',141864,137864))
+        instant['issuer'] = 'SBI'
+        data, _ = self.run_cloud(self.snapshot(fk))
+        self.assertEqual(data['hits'][0]['eff'], 141864)
+
+    def test_flipkart_rejects_stale_unidentifiable_and_conflicting_observations(self):
+        fk = self.flipkart()
+        raw = json.loads(self.snapshot(fk))
+        item, = raw['rows']
+        for edit in (dict(selectedSku='wrong'), dict(color='White'), dict(storage='1TB'),
+                     dict(url=fk['url']+'&extra=1'), dict(url=fk['url'].replace('flipkart','example')),
+                     dict(pid='MOBHKGAPAUFFEHR5'), dict(fees=-1), dict(inStock=1)):
+            self.assertEqual(self.run_cloud(json.dumps(dict(raw, rows=[dict(item, **edit)])))[0]['parsedCount'], 0)
+        for payload in (dict(raw, checked=self.now-901), dict(raw, checked=self.now+1), dict(raw, rows=[item,item])):
+            self.assertEqual(self.run_cloud(json.dumps(payload))[0]['parsedCount'], 0)
+        self.assertFalse(self.run_cloud(self.snapshot(dict(fk, observedAt=self.now)))[0]['parsedCount'])
+
+    def test_flipkart_other_unknown_fees_only_allow_selling_price(self):
+        fk = dict(self.flipkart(), unknownFees=['Platform Fee'])
+        _, push = self.run_cloud(self.snapshot(fk), mode='cloud', dry=False)
+        push.assert_called_once()
+        self.assertIn('Selling price', push.call_args.args[0])
+
+    def test_dry_run_replays_outage_separately_from_direct_result(self):
+        direct = self.flipkart(listed=139999)
+        log, _ = self.run_cloud(self.snapshot(self.flipkart()), [direct], mode='cloud')
+        self.assertIn('[source] Flipkart: direct=1, local=0', log)
+        self.assertIn('[fallback check] Flipkart: recoverable=1 in_stock=1', log)
+        self.assertIn('[selling] Flipkart: priced=1 lowest=139999 matches=0', log)
+
+    def test_flipkart_oversized_card_feed_keeps_all_three_sites(self):
+        fk = self.flipkart()
+        base = self.snapshot(dict(fk, offers=[]), self.amazon, self.jio)
+        with patch('observations.MAX_BYTES', len(base)+1):
+            raw = self.snapshot(fk, self.amazon, self.jio)
+            self.assertNotIn('"cards"', raw)
+            data, _ = self.run_cloud(raw)
+            self.assertEqual(data['parsedCount'], 3)
+            self.assertEqual(data['estimates'], [])
+
+    def test_flipkart_keeps_price_but_drops_yesterdays_card_terms(self):
+        self.now = int(t.datetime.datetime(2026,12,20,0,0,30,tzinfo=t.IST).timestamp())
+        result, _ = self.run_cloud(self.snapshot(self.flipkart()))
+        self.assertEqual(result['lowestS26']['eff'], 121298)
+        self.assertEqual(result['estimates'], [])
+
+    def test_flipkart_unavailable_without_offer_fields_is_retained(self):
+        item = t.DIRECT_ITEMS[4]
+        row = dict(item, storage='256GB', selectedSku=item['pid'], listed=139999, inStock=False)
+        data, _ = self.run_cloud(self.snapshot(row))
+        self.assertEqual((data['parsedCount'], data['inStockCount']), (1,0))
 
     def test_publish_requires_isolated_owner_and_readback(self):
         import publish_observations as pub

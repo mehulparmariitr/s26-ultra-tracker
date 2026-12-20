@@ -1,22 +1,51 @@
 """Short-lived, product-only observations from the local retailer scan."""
+import datetime
 import json
 import re
 
 from discovery import extract_storage, matches_model_name
-from offers import enrich, evaluate_pricing
+from offers import ISSUER_PATTERNS, enrich, evaluate_pricing
 
 MAX_AGE = 15 * 60
 MAX_BYTES = 47000  # GitHub Actions configuration variables have a 48 KiB limit.
-SITES = ('Amazon.in', 'JioMart')
+SITES = ('Amazon.in', 'JioMart', 'Flipkart')
 FIELDS = ('site', 'pid', 'model', 'storage', 'color', 'url', 'listed', 'inStock')
+CARD_KINDS = ('instant_bank', 'cashback')
+ISSUERS = {name for name, _ in ISSUER_PATTERNS}
 
 
 def fresh(checked, now):
     return type(checked) is int and 0 <= now - checked <= MAX_AGE
 
 
+def _flipkart_cards(cards, listed):
+    """Keep only bounded, eligible card terms. Never forward page text or calculated totals."""
+    if not isinstance(cards, list):
+        return []
+    result = []
+    for card in cards:
+        if not isinstance(card, dict) or card.get('eligible') is not True:
+            continue
+        kind, issuer, instrument = (card.get(k) for k in ('kind', 'issuer', 'cardType'))
+        amount, minimum = card.get('amount'), card.get('minSpend')
+        if (kind not in CARD_KINDS or not isinstance(issuer, str) or issuer not in ISSUERS
+                or instrument not in ('Credit Card', 'Debit Card', 'Card')
+                or type(amount) is not int or not 0 < amount <= 30000 or amount >= listed
+                or (minimum is not None and (type(minimum) is not int or not 0 < minimum <= listed))):
+            continue
+        tags = card.get('compatibleWith')
+        compatible = [tag for tag in CARD_KINDS if isinstance(tags, list) and tag in tags]
+        result.append(dict(kind=kind, issuer=issuer, cardType=instrument, amount=amount, minSpend=minimum,
+                           eligible=True, incompatible=card.get('incompatible') is not False, compatibleWith=compatible))
+        if len(result) == 12:
+            break
+    return result
+
+
 def _product(row):
-    if not isinstance(row, dict) or row.get('site') not in SITES or row.get('unknownFees'):
+    if not isinstance(row, dict) or row.get('site') not in SITES:
+        return None
+    if row['site'] != 'Flipkart' and row.get('unknownFees'):
         return None
     item = {field:row.get(field) for field in FIELDS}
     if any(type(item[k]) is not str for k in FIELDS[:-2]):
@@ -31,7 +60,22 @@ def _product(row):
     item['fees'] = row.get('fees', 0)
     if type(item['fees']) is not int or not 0 <= item['fees'] <= 10000:
         return None
-    if item['site'] == 'Amazon.in':
+    if item['site'] == 'Flipkart':
+        if not re.fullmatch(r'MOB[A-Z0-9]{13}', pid) or row.get('selectedSku') != pid:
+            return None
+        model = {'S26 Ultra':'s26-ultra', 'Z Fold8':'z-fold8'}[item['model']]
+        color = item['color'].lower().replace(' ', '-')
+        size = {'256GB':'256-gb', '512GB':'512-gb', '1TB':'(?:1024-gb|1-tb)'}[item['storage']]
+        base = r'https://www\.flipkart\.com/samsung-galaxy-' + model + '-5g'
+        if not re.fullmatch(base + r'(?:(?:-snapdragon)?-' + color + '-' + size +
+                            r'/p/itm[a-z0-9]{13}|/p/itm)\?pid=' + pid, url):
+            return None
+        item['selectedSku'] = pid
+        unknown = row.get('unknownFees', ['Other Fee'] if item['inStock'] else [])
+        if not isinstance(unknown, list):
+            return None
+        item['unknownFees'] = unknown if unknown in ([], ['Secured Packaging Fee']) else ['Other Fee']
+    elif item['site'] == 'Amazon.in':
         if not re.fullmatch(r'B0[A-Z0-9]{8}', pid) or row.get('selectedSku') != pid:
             return None
         if url != 'https://www.amazon.in/dp/' + pid:
@@ -67,6 +111,8 @@ def encode(rows, checked):
         item = _product(row)
         if item is None or 'observedAt' in row:
             continue
+        if item['site'] == 'Flipkart' and item['inStock']:
+            item['cards'] = _flipkart_cards(row.get('offers'), item['listed'])
         if 'catalogueTeaser' in item:
             # Equal savings could be from a different offer. Require the exact eligible coupon.
             coupons = [o for o in enrich(item, '')['offers'] if o['eligible'] and o['kind']=='coupon']
@@ -74,6 +120,11 @@ def encode(rows, checked):
                 item.pop('catalogueTeaser')
         products.append(item)
     raw = json.dumps(dict(version=1, checked=checked, rows=products), separators=(',',':'))
+    if len(raw) > MAX_BYTES:
+        # Keep selling prices and the other two feeds when a sale has many card offers.
+        for item in products:
+            item.pop('cards', None)
+        raw = json.dumps(dict(version=1, checked=checked, rows=products), separators=(',',':'))
     if len(raw) > MAX_BYTES:
         raise ValueError('Observation size exceeds limit')
     return raw
@@ -90,6 +141,8 @@ def supplement(raw, direct, now, index, bounds):
     if not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] != 1 or not fresh(data.get('checked'), now):
         return []
     checked = data['checked']
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    same_day = datetime.datetime.fromtimestamp(checked, ist).date() == datetime.datetime.fromtimestamp(now, ist).date()
     if not isinstance(data.get('rows'),list):
         return []
     seen = {r['key'] for r in direct}
@@ -106,7 +159,7 @@ def supplement(raw, direct, now, index, bounds):
         if item is None:
             continue
         variant = [item['model'], item['storage'], item['color']]
-        if (key in index or item['site']=='Amazon.in') and index.get(key) != variant:
+        if (key in index or item['site'] != 'JioMart') and index.get(key) != variant:
             continue
         lo, hi = bounds[item['model']]
         if not lo <= item['listed'] <= hi and (item['listed'] != 0 or item['inStock']):
@@ -117,6 +170,14 @@ def supplement(raw, direct, now, index, bounds):
                    offerStatus='incomplete' if item['inStock'] else 'unavailable')
         if fees and item['inStock']:
             row['offers'].append(dict(kind='fee', title='Mandatory fees', eligible=True, amount=fees))
+        if item['site'] == 'Flipkart' and item['inStock']:
+            for name in item['unknownFees']:
+                row['offers'].append(dict(kind='fee', title=name, eligible=False, amount=None))
+            # Terms were checked on the Mac; don't carry yesterday's card discounts past midnight.
+            if same_day:
+                for card in _flipkart_cards(raw_row.get('cards'), item['listed']):
+                    row['offers'].append(dict(card, title=card['issuer'] + ' ' + card['kind']))
+        if item['inStock'] and row['offers']:
             row.update(evaluate_pricing(row['listed'], row['offers']))
         added[key] = row
     return list(added.values())

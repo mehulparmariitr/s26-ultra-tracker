@@ -1111,6 +1111,8 @@ def format_alert(hits: list, ist_str: str, prefix: str = ""):
                     terms.append(f'{name} Rs. {fmt_inr(option[field])}')
             if option.get('label'):
                 terms.append(option['label'])
+            if 'observedAt' in h:
+                terms.append('local scan ' + datetime.datetime.fromtimestamp(h['observedAt'], IST).strftime('%H:%M IST'))
             lines.append(
                 f"- {h['model']} {h.get('storage','')} | {h['site']} {h['color']}{s_tag}: estimate before Secured Packaging Fee: "
                 f"Rs. {fmt_inr(h['eff'])} net (pay Rs. {fmt_inr(h['payable'])}, later cashback Rs. {fmt_inr(h['cashback'])}); "
@@ -1310,7 +1312,7 @@ def collect_all_rows(*, supplement_only=False) -> list:
         for seed in DIRECT_ITEMS:
             known[seed['site'],seed['pid']] = dict(seed, storage=seed.get('storage', '256GB'))
         if supplement_only:
-            known = {k:v for k,v in known.items() if k[0]=='Amazon.in'}
+            known = {k:v for k,v in known.items() if k[0] in ('Amazon.in', 'Flipkart')}
         amazon = [i for i in known.values() if i['site'] == 'Amazon.in']
         direct = [pool.submit(check_amazon_items, amazon[n::3]) for n in range(3)]
         direct.extend(pool.submit(check_direct_item, it) for it in known.values() if it['site'] != 'Amazon.in')
@@ -1387,8 +1389,8 @@ def main() -> None:
     if raw and not test_alert:
         known = dict(load_state().get('index', {}))
         for seed in DIRECT_ITEMS:
-            if seed['site'] == 'Amazon.in':
-                known['Amazon.in:' + seed['pid']] = [seed['model'], seed.get('storage','256GB'), seed['color']]
+            if seed['site'] in ('Amazon.in', 'Flipkart'):
+                known[seed['site'] + ':' + seed['pid']] = [seed['model'], seed.get('storage','256GB'), seed['color']]
         extra = observations.supplement(raw, direct, now_ts, known, PRICE_BOUNDS)
         parsed = direct + extra
         if not json_mode:
@@ -1397,6 +1399,13 @@ def main() -> None:
                 local_rows = [r for r in extra if r['site']==site]
                 age = f", age={now_ts-local_rows[0]['observedAt']}s" if local_rows else ''
                 print(f'[source] {site}: direct={count}, local={len(local_rows)}{age}')
+            if dry_run:
+                # Simulate a full outage without mixing the replay into actual results.
+                replay = observations.supplement(raw, [], now_ts, known, PRICE_BOUNDS)
+                for site in observations.SITES:
+                    recovered = [r for r in replay if r['site'] == site]
+                    print(f"[fallback check] {site}: recoverable={len(recovered)} "
+                          f"in_stock={sum(r['inStock'] for r in recovered)}")
 
     in_stock_rows = sorted([r for r in parsed if r["inStock"]], key=lambda r: (r["model"], r["eff"]))
     fk_ok = sum(1 for r in parsed if r["site"] == "Flipkart")
