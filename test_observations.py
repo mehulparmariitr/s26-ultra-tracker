@@ -240,6 +240,42 @@ class TestObservations(unittest.TestCase):
         data, _ = self.run_cloud(self.snapshot(fk))
         self.assertEqual(data['hits'][0]['eff'], 141864)
 
+    def test_flipkart_stacked_savings_and_coupon_keep_effective_alert(self):
+        for kind in ('instant_saving', 'coupon'):
+            fk = self.flipkart(listed=132999)
+            cashback = next(o for o in fk['offers'] if o['kind']=='cashback')
+            bank = dict(cashback, kind='instant_bank', amount=9000, compatibleWith=['cashback', kind])
+            saving = dict(cashback, kind=kind, issuer='', cardType='', amount=11000,
+                          compatibleWith=['cashback'], title='private', evidence='private')
+            fk.update(fees=865, unknownFees=[], offers=[bank, cashback, saving])
+            raw = self.snapshot(fk)
+            self.assertNotIn('private', raw)
+            with self.subTest(kind=kind):
+                data, _ = self.run_cloud(raw)
+                self.assertEqual([(r['payable'],r['cashback'],r['eff']) for r in data['hits']],
+                                 [(113864,4000,109864)])
+            saving['incompatible'] = True
+            self.assertFalse(self.run_cloud(self.snapshot(fk))[0]['hits'])
+
+    def test_flipkart_payment_instruments_match_direct_scan(self):
+        for method in ('', 'UPI', 'Net Banking', 'Wallet'):
+            with self.subTest(method=method):
+                pill = dict(offerTitle='SBI', discountedPriceText='₹5,000 off',
+                            offerSubTitleRC={'value':{'contentList':[{'contentValue':method+' Instant Discount'}]}})
+                grid = {'offerType':'PBO', 'bankOfferGrid':[{'value':pill}]}
+                widget = {'type':'ATLAS_NEP_V2', 'data':{'offers':[{'value':{'offerSummariesRC':[{'value':grid}]}}]}}
+                fk = offers.enrich(self.flipkart(listed=123999), json.dumps(widget, ensure_ascii=False))
+                self.assertEqual((fk['eff'],fk['paymentOptions'][0]['cardType']), (118999,method or 'Card'))
+                data, _ = self.run_cloud(self.snapshot(fk))
+                self.assertEqual([r['eff'] for r in data['hits']], [118999])
+
+    def test_flipkart_unidentified_payment_is_never_a_public_saving(self):
+        fk = self.flipkart(listed=123999)
+        card = next(o for o in fk['offers'] if o['kind']=='cashback')
+        fk.update(offers=[dict(card, issuer='', kind=kind, amount=9000)
+                          for kind in ('instant_bank','cashback','coupon')], unknownFees=[])
+        self.assertFalse(self.run_cloud(self.snapshot(fk))[0]['hits'])
+
     def test_flipkart_rejects_stale_unidentifiable_and_conflicting_observations(self):
         fk = self.flipkart()
         raw = json.loads(self.snapshot(fk))

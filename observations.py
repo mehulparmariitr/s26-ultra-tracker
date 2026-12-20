@@ -10,7 +10,9 @@ MAX_AGE = 15 * 60
 MAX_BYTES = 47000  # GitHub Actions configuration variables have a 48 KiB limit.
 SITES = ('Amazon.in', 'JioMart', 'Flipkart')
 FIELDS = ('site', 'pid', 'model', 'storage', 'color', 'url', 'listed', 'inStock')
-CARD_KINDS = ('instant_bank', 'cashback')
+FLIPKART_TITLES = {'instant_bank':'Bank discount', 'cashback':'Cashback',
+                   'instant_saving':'Instant saving', 'coupon':'Coupon (check terms)'}
+INSTRUMENTS = ('', 'Credit Card', 'Debit Card', 'Card', 'UPI', 'Net Banking', 'Wallet')
 ISSUERS = {name for name, _ in ISSUER_PATTERNS}
 
 
@@ -18,25 +20,26 @@ def fresh(checked, now):
     return type(checked) is int and 0 <= now - checked <= MAX_AGE
 
 
-def _flipkart_cards(cards, listed):
-    """Keep only bounded, eligible card terms. Never forward page text or calculated totals."""
-    if not isinstance(cards, list):
+def _flipkart_offers(offers, listed):
+    """Keep eligible public discounts and payment terms, never page text or calculated totals."""
+    if not isinstance(offers, list):
         return []
     result = []
-    for card in cards:
-        if not isinstance(card, dict) or card.get('eligible') is not True:
+    for offer in offers:
+        if not isinstance(offer, dict) or offer.get('eligible') is not True:
             continue
-        kind, issuer, instrument = (card.get(k) for k in ('kind', 'issuer', 'cardType'))
-        amount, minimum = card.get('amount'), card.get('minSpend')
-        if (kind not in CARD_KINDS or not isinstance(issuer, str) or issuer not in ISSUERS
-                or instrument not in ('Credit Card', 'Debit Card', 'Card')
+        kind, issuer, instrument = (offer.get(k) for k in ('kind', 'issuer', 'cardType'))
+        amount, minimum = offer.get('amount'), offer.get('minSpend')
+        public = kind in ('instant_saving', 'coupon') and issuer == instrument == ''
+        if (not isinstance(kind, str) or kind not in FLIPKART_TITLES or instrument not in INSTRUMENTS
+                or not isinstance(issuer, str) or (not public and issuer not in ISSUERS)
                 or type(amount) is not int or not 0 < amount <= 30000 or amount >= listed
                 or (minimum is not None and (type(minimum) is not int or not 0 < minimum <= listed))):
             continue
-        tags = card.get('compatibleWith')
-        compatible = [tag for tag in CARD_KINDS if isinstance(tags, list) and tag in tags]
+        tags = offer.get('compatibleWith')
+        compatible = [tag for tag in FLIPKART_TITLES if isinstance(tags, list) and tag in tags]
         result.append(dict(kind=kind, issuer=issuer, cardType=instrument, amount=amount, minSpend=minimum,
-                           eligible=True, incompatible=card.get('incompatible') is not False, compatibleWith=compatible))
+                           eligible=True, incompatible=offer.get('incompatible') is not False, compatibleWith=compatible))
         if len(result) == 12:
             break
     return result
@@ -112,7 +115,8 @@ def encode(rows, checked):
         if item is None or 'observedAt' in row:
             continue
         if item['site'] == 'Flipkart' and item['inStock']:
-            item['cards'] = _flipkart_cards(row.get('offers'), item['listed'])
+            # Keep the v1 wire key so existing snapshots remain readable during deployment.
+            item['cards'] = _flipkart_offers(row.get('offers'), item['listed'])
         if 'catalogueTeaser' in item:
             # Equal savings could be from a different offer. Require the exact eligible coupon.
             coupons = [o for o in enrich(item, '')['offers'] if o['eligible'] and o['kind']=='coupon']
@@ -173,10 +177,10 @@ def supplement(raw, direct, now, index, bounds):
         if item['site'] == 'Flipkart' and item['inStock']:
             for name in item['unknownFees']:
                 row['offers'].append(dict(kind='fee', title=name, eligible=False, amount=None))
-            # Terms were checked on the Mac; don't carry yesterday's card discounts past midnight.
+            # Terms were checked on the Mac; don't carry yesterday's discounts past midnight.
             if same_day:
-                for card in _flipkart_cards(raw_row.get('cards'), item['listed']):
-                    row['offers'].append(dict(card, title=card['issuer'] + ' ' + card['kind']))
+                for offer in _flipkart_offers(raw_row.get('cards'), item['listed']):
+                    row['offers'].append(dict(offer, title=FLIPKART_TITLES[offer['kind']]))
         if item['inStock'] and row['offers']:
             row.update(evaluate_pricing(row['listed'], row['offers']))
         added[key] = row
