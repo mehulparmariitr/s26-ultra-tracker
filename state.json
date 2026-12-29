@@ -1,6 +1,15 @@
 {
   "blindRuns": 0,
-  "buyZoneLastSent": {},
+  "buyZoneLastSent": {
+    "Flipkart:MOBHKGAPAUFFEHR5|114999|111298|check-fees|email": 1798565784,
+    "Flipkart:MOBHKGAPAUFFEHR5|114999|111298|check-fees|push": 1798565784,
+    "Flipkart:MOBHKGAPRHSYRRH4|114999|111298|check-fees|email": 1798565784,
+    "Flipkart:MOBHKGAPRHSYRRH4|114999|111298|check-fees|push": 1798565784,
+    "Flipkart:MOBHKGAPUGH5KGWK|114999|111298|check-fees|email": 1798565784,
+    "Flipkart:MOBHKGAPUGH5KGWK|114999|111298|check-fees|push": 1798565784,
+    "Flipkart:MOBHKGAPUXRHVXHZ|114999|111298|check-fees|email": 1798565784,
+    "Flipkart:MOBHKGAPUXRHVXHZ|114999|111298|check-fees|push": 1798565784
+  },
   "healthAlerted": false,
   "index": {
     "Amazon.in:B0GL85WGTZ": [
@@ -1097,5 +1106,15 @@
       "url": "https://www.vijaysales.com/p/P259585/259603/samsung-galaxy-z-fold8-16gb-ram-1tb-storage-snapdragon-8-elite-gen-5-4800-mah-battery-flex-titanium-lavender"
     }
   ],
-  "seen": {}
+  "seen": {},
+  "sellingPricesSent": {
+    "Flipkart:MOBHKGAPAUFFEHR5|email": 114999,
+    "Flipkart:MOBHKGAPAUFFEHR5|push": 114999,
+    "Flipkart:MOBHKGAPRHSYRRH4|email": 114999,
+    "Flipkart:MOBHKGAPRHSYRRH4|push": 114999,
+    "Flipkart:MOBHKGAPUGH5KGWK|email": 114999,
+    "Flipkart:MOBHKGAPUGH5KGWK|push": 114999,
+    "Flipkart:MOBHKGAPUXRHVXHZ|email": 114999,
+    "Flipkart:MOBHKGAPUXRHVXHZ|push": 114999
+  }
 }
